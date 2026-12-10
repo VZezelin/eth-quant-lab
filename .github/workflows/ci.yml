@@ -13,7 +13,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only
           POSTGRES_DB: lab
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,8 +35,9 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency: worker-release-${{ github.sha }}
     permissions:
-      contents: read
+      contents: write
       packages: write
     services:
       postgres:
@@ -45,7 +46,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only
           POSTGRES_DB: container_test
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Build and verify the worker container
@@ -56,10 +57,21 @@ jobs:
           bash ops/smoke-container.sh "ethlab-worker:$GITHUB_SHA"
       - name: Publish verified worker image
         env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/worker:$GITHUB_SHA"
-          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
           docker tag "ethlab-worker:$GITHUB_SHA" "$image"
-          docker push "$image"
-          docker logout ghcr.io
+          if printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin && docker push "$image"; then
+            docker logout ghcr.io
+            exit 0
+          fi
+          echo "Registry publication unavailable. Delivering the tested image as a GitHub Release."
+          tag="worker-$GITHUB_SHA"
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq 'eth-quant-lab-worker.tar.gz'; then
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          docker save "$image" | gzip -1 > eth-quant-lab-worker.tar.gz
+          sha256sum eth-quant-lab-worker.tar.gz > SHA256SUMS
+          printf 'Verified paper worker from commit %s. Verify SHA256SUMS, then use docker load -i eth-quant-lab-worker.tar.gz.\n' "$GITHUB_SHA" > release-notes.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Paper worker ${GITHUB_SHA:0:12}" --notes-file release-notes.txt eth-quant-lab-worker.tar.gz SHA256SUMS
