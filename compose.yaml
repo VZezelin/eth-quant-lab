@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ethlab
+      POSTGRES_USER: ethlab
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD}
+    volumes:
+      - market-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U ethlab -d ethlab"]
+      interval: 10s
+      timeout: 4s
+      retries: 8
+  worker:
+    build: ./worker
+    restart: unless-stopped
+    cpus: 0.50
+    mem_limit: 640m
+    environment:
+      DATABASE_URL: postgresql://ethlab:${PG_PASSWORD}@db/ethlab
+      LAB_READ_TOKEN: ${LAB_READ_TOKEN:?set LAB_READ_TOKEN}
+      LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?set LAB_ADMIN_TOKEN}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  market-db:

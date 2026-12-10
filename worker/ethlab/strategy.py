@@ -1,0 +1,161 @@
+"""Bounded, versioned rules. All vectors use the current closed bar and its past."""
+import hashlib
+import json
+from dataclasses import asdict, dataclass, replace
+import numpy as np
+import pandas as pd
+
+FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml")
+FILTERS=("none","volume","trend","quiet","liquid")
+BASELINES=("cash","hold","ema")
+
+@dataclass(frozen=True)
+class Spec:
+    family: str
+    fast: int=12
+    slow: int=48
+    level: float=1.0
+    gate: str="none"
+    order: str="market"
+    weights: tuple=()
+
+    def __post_init__(self):
+        if self.family not in (*FAMILIES,"hold","cash") or self.gate not in FILTERS or self.order not in ("market","limit"):
+            raise ValueError("Invalid strategy vocabulary")
+        if type(self.fast)!=int or type(self.slow)!=int or not 3<=self.fast<self.slow<=160 or not .25<=self.level<=3:
+            raise ValueError("Invalid parameters")
+        if (self.family=="ml" and (len(self.weights)!=4 or any(not np.isfinite(w) or abs(w)>30 for w in self.weights))) or (self.family!="ml" and self.weights):
+            raise ValueError("Invalid fitted model")
+
+    def payload(self):
+        return asdict(self)
+
+    @property
+    def id(self):
+        data={"engine":1,**self.payload()}
+        return self.family+"-"+hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()[:12]
+
+def common(x,n):
+    c=x.c
+    p=c.shift()
+    tr=pd.concat([x.h-x.l,(x.h-p).abs(),(x.l-p).abs()],axis=1).max(axis=1)
+    atr=tr.ewm(alpha=1/n,adjust=False,min_periods=n).mean()
+    change=c.diff()
+    a=change.clip(lower=0).ewm(alpha=1/n,adjust=False,min_periods=n).mean()
+    b=(-change.clip(upper=0)).ewm(alpha=1/n,adjust=False,min_periods=n).mean()
+    rsi=(100*a/(a+b)).where((a+b)>0,50.)
+    return atr,rsi
+
+def context(x):
+    c=x.c
+    vol=c.pct_change().rolling(24,min_periods=12).std()
+    drift=c.pct_change(48)
+    return np.select([vol>.018,drift>.025,drift<-.025],["volatile","bull","bear"],default="range")
+
+def ml_features(x,n,s):
+    return np.nan_to_num(np.column_stack([np.ones(len(x)),x.c.pct_change(n).clip(-.3,.3)*5,
+                     x.c.pct_change(s).clip(-.4,.4)*4,x.c.pct_change().rolling(n).std().clip(0,.2)*12]))
+
+def fit_model(x,n,s):
+    X=ml_features(x,n,s)[s:-1]
+    y=(x.c.shift(-1)>x.c).to_numpy(dtype=float)[s:-1]
+    if len(y)<200:
+        raise ValueError("Insufficient ML training data")
+    w=np.zeros(4)
+    for _ in range(60):
+        p=1/(1+np.exp(-np.clip(X@w,-25,25)))
+        w-=.5*(X.T@(p-y)/len(y)+.01*w)
+    return tuple(float(round(a,7)) for a in w)
+
+def targets(x,s):
+    c=x.c
+    f,n,k=s.fast,s.slow,s.level
+    out=pd.Series(0.,index=x.index)
+    if s.family in ("cash","hold"):
+        return out+(s.family=="hold")
+    atr,rsi=common(x,f)
+    ema=c.ewm(span=f,adjust=False,min_periods=f).mean()
+    slow=c.ewm(span=n,adjust=False,min_periods=n).mean()
+    mean=c.rolling(n).mean()
+    sd=c.rolling(n).std()
+    high=x.h.shift(1).rolling(n).max()
+    low=x.l.shift(1).rolling(n).min()
+    vol=x.v/x.v.rolling(n).mean().replace(0,np.nan)
+    def state(buy,sell):
+        v=pd.Series(np.nan,index=c.index)
+        v[buy.fillna(False)]=1.
+        v[sell.fillna(False)]=0.
+        return v.ffill().fillna(0)
+    fam=s.family
+    if fam=="ema": out=(ema>slow)
+    elif fam=="sma": out=(c.rolling(f).mean()>mean)
+    elif fam=="rsi": out=state(rsi<38-4*k,rsi>57+3*k)
+    elif fam=="macd":
+        line=ema-slow
+        out=line>line.ewm(span=max(3,f//2),adjust=False).mean()
+    elif fam=="adx":
+        up=x.h.diff(); down=-x.l.diff()
+        plus=up.where((up>down)&(up>0),0.).ewm(alpha=1/f,adjust=False).mean()/atr
+        minus=down.where((down>up)&(down>0),0.).ewm(alpha=1/f,adjust=False).mean()/atr
+        adx=(100*(plus-minus).abs()/(plus+minus)).ewm(alpha=1/f,adjust=False).mean()
+        out=(plus>minus)&(adx>18+4*k)
+    elif fam=="atr": out=state(c>ema+atr*k,c<ema)
+    elif fam=="vwap":
+        vwap=x.q.rolling(n).sum()/x.v.rolling(n).sum().replace(0,np.nan)
+        out=state(c<vwap-atr*k,c>=vwap)
+    elif fam=="bollinger": out=state(c<mean-k*sd,c>=mean)
+    elif fam=="stoch_rsi":
+        base=rsi.rolling(n); osc=(rsi-base.min())/(base.max()-base.min()).replace(0,np.nan)
+        out=state(osc<.12*k,osc>.8)
+    elif fam=="donchian": out=state(c>high,c<x.l.shift(1).rolling(f).min())
+    elif fam=="fibonacci": out=state((c<high-.382*(high-low))&(c>slow),c<high-.618*(high-low))
+    elif fam=="momentum": out=c.pct_change(n)>.005*k
+    elif fam=="grid":
+        bands=((mean-c)/(atr*k).replace(0,np.nan)).clip(0,4)
+        out=np.floor(bands)/4
+    elif fam=="volume": out=(vol>k)&(c>ema)
+    elif fam=="imbalance":
+        imb=x.get("imb",pd.Series(np.nan,index=c.index))
+        out=state(imb>.12*k,imb<-.08*k)
+    elif fam=="volatility": out=(atr/c<.006*k)&(ema>slow)
+    elif fam=="ml": out=(ml_features(x,f,n)@np.array(s.weights))>.015*k
+    out=pd.Series(out,index=c.index,dtype=float)
+    gate={"none":True,"volume":vol>.9,"trend":ema>slow,"quiet":atr/c<.017,"liquid":vol>.5}[s.gate]
+    return out.where(gate,0) .fillna(0).clip(0,1) if s.gate!="none" else out.fillna(0).clip(0,1)
+
+def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
+    """Mutate/cross parents and maximize a Gaussian-process upper confidence bound on train scores."""
+    rng=np.random.default_rng(seed)
+    families=[f for f in FAMILIES if (f!="ml" or ml_ok) and (f!="imbalance" or book_ok)]
+    previous=sorted(previous,key=lambda r:r[1],reverse=True)[:36]
+    def draw():
+        f=int(rng.choice([4,6,8,12,16,24]))
+        n=int(rng.choice([32,48,64,96,120]))
+        fam=str(rng.choice(families))
+        return Spec(fam,f,n,round(float(rng.uniform(.45,2.5)),2),str(rng.choice(FILTERS)),
+                    "limit" if fam=="grid" else "market",fit_model(train,f,n) if fam=="ml" else ())
+    pool=[draw() for _ in range(max(28,count*8))]
+    def vector(s):
+        return [s.fast/24,s.slow/120,s.level/3,*[int(s.family==f) for f in FAMILIES],*[int(s.gate==v) for v in FILTERS]]
+    ranks=list(range(len(pool)))
+    if previous:
+        X=np.asarray([vector(s) for s,_ in previous])
+        y=np.array([v for _,v in previous]); y=(y-y.mean())/(y.std()+1e-6)
+        Y=np.asarray([vector(s) for s in pool])
+        def kernel(a,b): return np.exp(-np.square(a[:,None,:]-b[None,:,:]).sum(2)/1.6)
+        cov=kernel(X,X)+np.eye(len(X))*.15
+        cross=kernel(Y,X)
+        mu=cross@np.linalg.solve(cov,y)
+        sd=np.sqrt(np.maximum(.001,1-(cross*np.linalg.solve(cov,cross.T).T).sum(1)))
+        ranks=np.argsort(-(mu+.8*sd)).tolist()
+    for i in range(count):
+        s=pool[ranks[i]]
+        method="bayesian" if previous else "seed"
+        parent=None
+        if previous and i%3==1:
+            p=previous[int(rng.integers(min(5,len(previous))))][0]
+            if p.family not in ("ml","imbalance"):
+                s=replace(s,family=p.family,fast=p.fast,gate=p.gate,weights=(),order=p.order)
+                parent=p.id
+                method="genetic"
+        yield s,method,parent

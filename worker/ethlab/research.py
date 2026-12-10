@@ -1,0 +1,207 @@
+import hashlib
+import json
+import math
+import time
+from dataclasses import replace
+import numpy as np
+from .config import DAY, MINUTE, START, SEED_CASH
+from .db import enc,now_ms
+from .execution import Account,simulate
+from .market import history
+from .strategy import Spec, candidates, context, targets, fit_model
+
+HOUR=60*MINUTE
+WARM=192
+EMBARGO=48*HOUR
+HOLDOUT=90*DAY
+ENGINE="spot-close-latency-v1"
+BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
+
+def stable_seed(key):
+    return int.from_bytes(hashlib.sha256(str(key).encode()).digest()[:4],"big")
+
+def register(db,s,method,parent,t):
+    db.sql("INSERT INTO versions VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",(s.id,t,enc(s.payload()),parent,method))
+
+def account(db,s,role,t):
+    register(db,s,"benchmark" if role=="reference" else "qualified",None,t)
+    db.sql("INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT DO NOTHING",(s.id,role,t,enc(Account().__dict__)))
+
+def causal(x,s):
+    # An exchange outage starts a new indicator warm-up.
+    import pandas as pd
+    ids=x.t.diff().ne(HOUR).cumsum()
+    if x.empty:
+        return pd.Series(dtype=float)
+    return pd.concat([targets(g,s) for _,g in x.groupby(ids,sort=False)]).reindex(x.index)
+
+def compact(m):
+    return {k:v for k,v in m.items() if k!="daily_returns"}
+
+def run(x,s,a,b,r,bench=False):
+    z=x[(x.t>=a-WARM*HOUR)&(x.t<b)].reset_index(drop=True)
+    choose=z.t>=a
+    y=z[choose]
+    expected=(b-a)//HOUR
+    if expected<=0 or len(y)<.97*expected or y.empty or int(y.t.min())>a+4*HOUR or int(y.t.max())<b-4*HOUR:
+        raise ValueError("Insufficient contiguous coverage for evaluation")
+    signal=causal(z,s)
+    return simulate(y,signal[choose],s,r,benchmark=bench)
+
+def bootstrap(daily,seed,n=1024):
+    """Stationary-length moving-block Monte Carlo, using daily marked-to-market returns."""
+    v=np.asarray(daily,dtype=float)
+    if len(v)<12:
+        return {"p":1.,"lower_return":None,"drawdown95":None}
+    rng=np.random.default_rng(seed); block=max(3,round(len(v)**(1/3)))
+    starts=rng.integers(len(v),size=(n,math.ceil(len(v)/block)))
+    ix=(starts[:,:,None]+np.arange(block))%len(v)
+    sample=v[ix.reshape(n,-1)[:,:len(v)]]
+    centered=sample-v.mean()
+    p=(1+np.sum(centered.mean(1)>=v.mean()))/(1+n)
+    curves=np.cumprod(1+sample,axis=1); curves=np.column_stack((np.ones(n),curves))
+    dd=np.max(1-curves/np.maximum.accumulate(curves,axis=1),axis=1)
+    return dict(p=float(p),lower_return=float(np.quantile(curves[:,-1]-1,.05)),drawdown95=float(np.quantile(dd,.95)))
+
+def score(m):
+    return min(4.,max(-4.,m.get("sharpe") or 0.))*.10 + m["net_return"] - 1.7*m["drawdown"] - .0001*m["turnover"]
+
+def walk_forward(x,s,a,cutoff,r):
+    """Fit/select on an expanding past, embargo, then trade the next untouched fold."""
+    results=[]
+    for i in range(3):
+        left=cutoff-(3-i)*90*DAY
+        train_end=left-EMBARGO
+        prefix=x[(x.t>=a)&(x.t<train_end)]
+        choices=[]
+        for factor in (.85,1.,1.15):
+            f=max(3,min(s.slow-1,round(s.fast*factor)))
+            fitted=replace(s,fast=f,weights=fit_model(prefix,f,s.slow) if s.family=="ml" else ())
+            training,_,_=run(x,fitted,a,train_end,r)
+            choices.append((score(training),fitted))
+        training_score,selected=max(choices,key=lambda item:item[0])
+        m,_,_=run(x,selected,left,left+90*DAY,r)
+        results.append({"train_from":a,"train_to":train_end,"test_from":left,"test_to":left+90*DAY,
+                        "selected":selected.payload(),"training_score":training_score,"metrics":compact(m)})
+    return {"protocol":"expanding-purged-v1","folds":results,"positive_folds":sum(v["metrics"]["net_return"]>0 for v in results)}
+
+def record(db,s,stage,a,b,result,t,group=""):
+    ident=f"{group}/{s.id}/{stage}/{a}/{b}"
+    db.sql("INSERT INTO experiments VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",(ident,s.id,stage,t,a,b,enc(result)))
+
+def setup(db,t):
+    if db.get("design_cutoff") is None:
+        db.set("design_cutoff",t//DAY*DAY-HOLDOUT)
+    for s in BASE:
+        account(db,s,"reference",t)
+    from .bookstudy import reserve
+    reserve(db,t)
+
+def evaluate(db,t,r):
+    start_cpu=time.process_time()
+    cutoff=db.get("design_cutoff")
+    if cutoff is None:
+        return
+    a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
+    x=history(db,"1h",a-WARM*HOUR,cutoff)
+    if len(x)<(cutoff-a)/HOUR*.97 or int(x.t.max())<cutoff-4*HOUR:
+        return
+    day=t//DAY
+    batch=f"g{day}"
+    trial_rows=db.rows("SELECT result,version FROM experiments WHERE stage='training' ORDER BY ts DESC LIMIT 80")
+    prior=[]
+    for row in trial_rows:
+        spec=json.loads(db.val("SELECT spec FROM versions WHERE id=?",(row["version"],)))
+        prior.append((Spec(**spec),json.loads(row["result"])["score"]))
+    for s in BASE:
+        if db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(s.id,))==0:
+            m,_,_=run(x,s,train_end+EMBARGO,cutoff,r,bench=s.family in ("cash","hold"))
+            record(db,s,"benchmark",train_end+EMBARGO,cutoff,compact(m),t)
+    if db.get("completed_generation")==day:
+        return
+    train=x[x.t<train_end]
+    ml_ok=bool(db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(BASE[2].id,))) and len(prior)>=24
+    # Persist the whole candidate list before running any trials, including after restarts.
+    key="generation:"+str(day)
+    saved=db.get(key)
+    if saved is None:
+        saved=[(s.payload(),method,parent) for s,method,parent in candidates(day,prior,train,r.trials_per_day,ml_ok,train.imb.notna().mean()>.97)]
+        db.set(key,saved)
+    multiplicity=int(db.val("SELECT count(*) FROM experiments WHERE stage='validation'"))+len(saved)
+    for payload,method,parent in saved:
+        if time.process_time()-start_cpu>r.research_cpu_seconds: return
+        s=Spec(**payload)
+        if db.val("SELECT count(*) FROM experiments WHERE version=? AND stage='validation'",(s.id,)): continue
+        m,_,_=run(x,s,a,train_end,r)
+        folds=[]; daily=[]; regime_days={"bull":[],"bear":[],"range":[],"volatile":[]}
+        rg=context(x)
+        for i in range(3):
+            edge=cutoff-(3-i)*90*DAY
+            left=edge+EMBARGO; right=edge+90*DAY
+            fm,curve,_=run(x,s,left,right,r)
+            folds.append(compact(fm)); daily.extend(fm["daily_returns"])
+            ix=x[(x.t>=left)&(x.t<right)].index.to_numpy()
+            by=x.loc[ix,"t"].to_numpy()//DAY
+            ends=np.r_[np.where(by[1:]!=by[:-1])[0],len(by)-1]
+            for rr,idx in zip(fm["daily_returns"],ix[ends]):
+                regime_days[rg[idx]].append(float(rr))
+        stress=bootstrap(daily,stable_seed(s.id))
+        altered=replace(r,spread_bps=r.spread_bps*2,slippage_bps=r.slippage_bps*2,taker_bps=r.taker_bps*1.5,maker_bps=r.maker_bps*1.5)
+        sm,_,_=run(x,s,cutoff-90*DAY+EMBARGO,cutoff,altered)
+        neighbors=[]
+        for factor in (.85,1.15):
+            neighbor=replace(s,fast=max(3,min(s.slow-1,round(s.fast*factor))))
+            nm,_,_=run(x,neighbor,cutoff-90*DAY+EMBARGO,cutoff,r)
+            neighbors.append(nm["net_return"])
+        adjusted=min(1.,stress["p"]*max(1,multiplicity))
+        passed=(sum(f["net_return"]>0 for f in folds)>=2 and sum(f["closes"] for f in folds)>=12 and
+                adjusted<.05 and max(f["drawdown"] for f in folds)<r.max_drawdown and sm["net_return"]>0 and
+                min(neighbors)>0 and (stress["lower_return"] or 0)>0 and stress["drawdown95"]<r.max_drawdown)
+        wf=walk_forward(x,s,a,cutoff,r)
+        passed=passed and wf["positive_folds"]>=2
+        res={"passed":bool(passed),"selection_protocol":"expanding-purged-v1","folds":folds,"monte_carlo":stress,"adjusted_p":adjusted,"multiplicity":multiplicity,
+             "regimes":{k:{"days":len(v),"mean_daily":float(np.mean(v)) if v else None} for k,v in regime_days.items()},
+             "neighbor_returns":neighbors,"stress_return":sm["net_return"],"engine":ENGINE,"rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
+        with db.tx():
+            register(db,s,method,parent,t)
+            record(db,s,"training",a,train_end,{**compact(m),"score":score(m)},t,batch)
+            record(db,s,"walk_forward",a,cutoff,wf,t,batch)
+            record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
+    with db.tx():
+        if db.get("completed_generation")==day:return
+        fresh=[x for x in db.rows("SELECT version,result FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",(day*DAY,(day+1)*DAY)) if json.loads(x["result"])["passed"]]
+        if fresh:
+            members=[f["version"] for f in sorted(fresh,key=lambda z:-json.loads(z["result"])["score"])[:r.max_active]]
+            last=db.val("SELECT max(end_t) FROM cohorts")
+            from .bookstudy import control_start
+            left=control_start(db,cutoff if last is None else max(last,(day+1)*DAY))
+            db.sql("INSERT INTO cohorts VALUES (?,?,?,?,0) ON CONFLICT DO NOTHING",(left,left+HOLDOUT,enc(members),t))
+        db.set("completed_generation",day)
+        db.event("generation",f"{len(saved)} proposed; {len(fresh)} passed validation")
+        db.set("last_research_cpu_s",round(time.process_time()-start_cpu,2))
+
+
+def open_holdouts(db,t,r):
+    row=db.row("SELECT * FROM cohorts WHERE used=0 AND end_t<=? ORDER BY start_t LIMIT 1",(t,))
+    if not row: return
+    a,b=row["start_t"],row["end_t"]; ids=json.loads(row["members"])
+    data=history(db,"1h",a-WARM*HOUR,b)
+    if len(data)<(b-a)/HOUR*.97: return
+    results=[]
+    base={}
+    for s in BASE:
+        m,_,_=run(data,s,a,b,r,bench=s.family in ("cash","hold"));base[s.family]=compact(m)
+    for ident in ids:
+        s=Spec(**json.loads(db.val("SELECT spec FROM versions WHERE id=?",(ident,))))
+        m,_,_=run(data,s,a,b,r)
+        mc=bootstrap(m["daily_returns"],stable_seed(ident+str(a)))
+        z=compact(m)
+        z.update(benchmarks=base,monte_carlo=mc,passed=bool(m["net_return"]>0 and m["drawdown"]<r.max_drawdown and m["closes"]>=4 and mc["p"]*len(ids)<.05))
+        results.append((s,z))
+    with db.tx():
+        if db.sql("UPDATE cohorts SET used=1 WHERE start_t=? AND used=0",(a,)).rowcount!=1: return
+        for s,z in results:
+            record(db,s,"holdout",a,b,z,t)
+            if z["passed"] and db.val("SELECT count(*) FROM accounts WHERE role IN ('challenger','champion')")<r.max_active:
+                account(db,s,"challenger",t)
+                db.event("admission",s.id+" passed one-use holdout",t)

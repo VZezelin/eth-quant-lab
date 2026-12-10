@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.env*
+!.env.example
+__pycache__/
+.pytest_cache/
+*.sqlite*
+var/
+verification-local/
+.DS_Store
+.vercel/
+evidence/

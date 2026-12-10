@@ -1,0 +1,13 @@
+{
+  "framework": "nextjs",
+  "regions": [
+    "fra1"
+  ],
+  "buildCommand": "npm run build",
+  "crons": [
+    {
+      "path": "/api/cron",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

@@ -1,0 +1,287 @@
+import argparse
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import math
+import os
+import random
+import signal
+import threading
+import time
+import traceback
+from datetime import datetime,timezone
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+import requests
+from websockets.sync.client import connect
+from .arena import Arena,quote,review
+from .config import DAY,MINUTE,FRAMES,Rules,runtime_url
+from .db import Store,enc,now_ms
+from .market import STREAM,INSERT_BAR,candle,download,exchange_rules,ms,public,rest_tail,save_archive,seed_archives
+from .research import HOUR,evaluate,open_holdouts,setup
+from .views import reports,snapshot
+from .gaps import reconcile
+from .bookstudy import consider
+
+log=logging.getLogger("ethlab")
+STOP=threading.Event()
+BOOT=now_ms()
+
+def rules(db):
+    return Rules.load({**db.get("rules",{}),**db.get("filters",{})})
+
+def record_error(db,kind,exc):
+    # Never serialize request objects, DSNs, Telegram URLs, headers or environment.
+    text=f"{kind} / {type(exc).__name__}"
+    log.warning("%s",text)
+    try: db.event("error",text)
+    except Exception: pass
+
+def sync_rest(db,t):
+    clock=int(public("time")["serverTime"])
+    if abs(clock-now_ms())>8000:
+        db.set("filters_ready",False)
+        raise ValueError("Clock skew")
+    last=db.get("rest")
+    if not db.get("filters_ready") or not last or t-last.get("filters_checked",0)>=6*HOUR:
+        db.set("filters",exchange_rules());db.set("filters_ready",True);checked=t
+    else: checked=last["filters_checked"]
+    for tf,width in FRAMES.items():
+        previous=db.val("SELECT MAX(t) FROM candles WHERE tf=?",(tf,))
+        interval=width*MINUTE
+        if previous is None or clock-previous>145*interval:
+            rest_tail(db,tf,224,at=clock)
+        elif clock-previous>=2*interval:
+            rest_tail(db,tf,224,start=previous+interval,at=clock)
+    # Backfill the recent outage in chronological pages. Older candles come from audited archives.
+    frontier=db.get("recent_frontier",clock-2*DAY)
+    for _ in range(2):
+        if frontier>=clock-MINUTE: break
+        rows=rest_tail(db,"1m",1000,start=frontier,at=clock)
+        if not rows: break
+        end=rows[-1][0]+MINUTE
+        if end<=frontier: break
+        if rows[0][0]>frontier+MINUTE: db.event("data_quality","Missing minutes in REST repair range")
+        db.set("recent_frontier",end);frontier=end
+    db.set("rest",dict(t=now_ms(),filters_checked=checked,server_time=clock))
+
+def archive_job(db,job,r):
+    kind,period=json.loads(job["args"])
+    if db.val("SELECT sha FROM archives WHERE kind=? AND period=?",(kind,period)): return
+    used=db.val("SELECT SUM(size) FROM archives") or 0
+    remaining=int(r.archive_budget_mb*1024**2-used)
+    if kind=="aggTrades": remaining-=64*1024**2
+    if remaining<1000000: raise ValueError("Archive storage budget reached")
+    data,sha=download(kind,period,min(remaining,50*1024**2))
+    save_archive(db,kind,period,data,sha)
+
+def import_seed(db,path):
+    manifest=json.loads((Path(path)/"manifest.json").read_text())
+    if manifest["symbol"]!="ETHUSDT" or manifest["market"]!="Binance Spot": raise ValueError("Wrong seed market")
+    counts={}
+    for i in manifest["archives"]:
+        if "rows" not in i: continue
+        counts[i["tf"]]=counts.get(i["tf"],0)+i["rows"]
+        if i["tf"]!="1m" or db.val("SELECT sha FROM archives WHERE kind='1m' AND period=?",(i["period"],)): continue
+        file=Path(path)/"1m"/f"ETHUSDT-1m-{i['period']}.zip"
+        save_archive(db,"1m",i["period"],file.read_bytes(),i["sha256"])
+    db.set("seed",{"through_exclusive":manifest["through_exclusive"],"rows":counts})
+    return counts
+
+def batch_tape(db,buffer):
+    if not buffer: return
+    buf=sorted(buffer,key=lambda x:x[0])
+    with db.tx():
+        previous=db.get("trade_id")
+        if previous is not None:
+            latest=previous
+            for row in buf:
+                if row[0]>latest+1:
+                    db.set("tape_gap",{"from":latest+1,"to":row[0]-1,"observed":now_ms()})
+                    db.event("data_quality",f"Trade gap {latest+1}..{row[0]-1}")
+                latest=max(latest,row[0])
+        db.many("INSERT INTO tape VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",buf)
+        db.set("trade_id",max(previous or -1,buf[-1][0]))
+    buffer.clear()
+
+def live(db):
+    backoff=1;arena=Arena()
+    while not STOP.is_set():
+        buffer=[]
+        try:
+            with connect(STREAM,open_timeout=10,close_timeout=3,ping_interval=20,ping_timeout=15,max_queue=256) as ws:
+                db.set("stream",{"state":"connected","t":now_ms()})
+                recent=public("trades",symbol="ETHUSDT",limit=1000)
+                buffer.extend((int(v["id"]),ms(v["time"]),float(v["price"]),float(v["qty"]),int(v["isBuyerMaker"])) for v in recent)
+                batch_tape(db,buffer)
+                last_trade=0;last_book=0;flush=now_ms();backoff=1
+                while not STOP.is_set():
+                    msg=json.loads(ws.recv(timeout=20)); t=now_ms(); v=msg["data"]
+                    if msg["stream"].endswith("@trade"):
+                        trade_t=ms(v["T"])
+                        if float(v["p"])<=0 or float(v["q"])<=0: continue
+                        buffer.append((int(v["t"]),trade_t,float(v["p"]),float(v["q"]),int(v["m"])))
+                        last_trade=max(last_trade,trade_t)
+                    elif "@depth5" in msg["stream"] and t-last_book>=2000:
+                        batch_tape(db,buffer);r=rules(db)
+                        arena.on_book(db,quote(t,v),r,now_ms(),0<=t-last_trade<=r.max_age_s*1000)
+                        last_book=t
+                    elif "@kline" in msg["stream"] and v["k"]["x"]:
+                        k=v["k"];row=candle([k["t"],k["o"],k["h"],k["l"],k["c"],k["v"],k["T"],k["q"],k["n"]])
+                        db.sql(INSERT_BAR,("1m",*row))
+                    if t-flush>=2500 or len(buffer)>500:
+                        batch_tape(db,buffer);flush=t
+        except Exception as e:
+            try: batch_tape(db,buffer)
+            except Exception: pass
+            db.set("stream",{"state":"reconnecting","t":now_ms()});db.set("market_ready",False)
+            db.event("disconnect",type(e).__name__);STOP.wait(backoff+random.random())
+            backoff=min(60,backoff*2)
+
+def housekeeping(db,t):
+    day=t//DAY
+    if db.get("maintenance_day")==day: return
+    with db.tx():
+        seed_archives(db,t)
+        reports(db,t)
+        # Keep dense observations for 48h. Official aggregate-trade archives are checkpointed independently.
+        db.sql("DELETE FROM tape WHERE t<?",(t-2*DAY,))
+        db.sql("DELETE FROM books WHERE t<?",(t-30*DAY,))
+        db.sql("DELETE FROM candles WHERE tf='1m' AND t<?",(min(t-7*DAY,db.get("archive_tail",0)),))
+        db.set("maintenance_day",day)
+    notify_reports(db)
+
+def notify_reports(db):
+    token=os.getenv("TELEGRAM_BOT_TOKEN");chat=os.getenv("TELEGRAM_CHAT_ID")
+    if not token or not chat: return
+    for row in db.rows("SELECT * FROM reports WHERE delivery='saved' ORDER BY t LIMIT 2"):
+        body=json.loads(row["body"])
+        text=f"ETH Quant Lab · {row['kind']}\n{body['tested']} tested · {body['qualified']} qualified · {body['fills']} virtual fills"
+        for item in body["ranking"][:3]: text+=f"\n{item['id']} {item['net_return']:+.2%} · DD {item['drawdown']:.2%}"
+        # Claim before delivery. A timeout remains ambiguous and is never auto-sent twice.
+        if db.sql("UPDATE reports SET delivery='sending' WHERE id=? AND delivery='saved'",(row["id"],)).rowcount!=1:continue
+        try:
+            res=requests.post("https://api.telegram.org/bot"+token+"/sendMessage",json={"chat_id":chat,"text":text},timeout=10)
+            status="sent" if res.ok else "failed"
+        except requests.RequestException: status="unknown"
+        db.sql("UPDATE reports SET delivery=? WHERE id=?",(status,row["id"]))
+
+def background(db):
+    last_research=0; last_rest=0
+    while not STOP.is_set():
+        t=now_ms();r=rules(db)
+        try:
+            if t-last_rest>=60000:
+                sync_rest(db,t);last_rest=t
+            housekeeping(db,t)
+            if t-last_research>=15*MINUTE:
+                reconcile(db,t)
+                # Charge a reservation before starting, so recurrent failures cannot steal a new budget on every restart.
+                day=str(t//DAY);ledger=db.get("cpu_reservations",{})
+                used=ledger.get(day,0)
+                if used+r.research_cpu_seconds<=4*r.research_cpu_seconds:
+                    before=time.process_time()
+                    db.set("cpu_reservations",{day:used+r.research_cpu_seconds})
+                    try: evaluate(db,t,r);open_holdouts(db,t,r);consider(db,t,r)
+                    finally:
+                        actual=math.ceil(time.process_time()-before)
+                        db.set("cpu_reservations",{day:used+actual})
+                with db.tx(): review(db,t,r)
+                notify_reports(db); last_research=t
+            quota=db.get("archive_quota",{})
+            hour=str(t//HOUR);used=quota.get(hour,0)
+            if used<r.archive_jobs_per_hour:
+                job=db.claim(t)
+                if job:
+                    db.set("archive_quota",{hour:used+1})
+                    try: archive_job(db,job,r)
+                    except Exception as e:
+                        delay=min(DAY,(2**min(10,job["tries"]))*MINUTE)
+                        db.sql("UPDATE jobs SET due=?,lease=0,error=? WHERE id=?",(t+delay,type(e).__name__,job["id"]))
+                        db.event("archive_retry",job["id"]+" / "+type(e).__name__)
+                    else: db.sql("UPDATE jobs SET state='done',lease=0,error=NULL WHERE id=?",(job["id"],))
+        except Exception as e: record_error(db,"maintenance",e)
+        STOP.wait(4)
+
+def serve_http(url):
+    class API(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def reply(self,status,value):
+            data=enc(value).encode();self.send_response(status);self.send_header("Content-Type","application/json")
+            self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+        def authorized(self,key):
+            val=os.getenv(key,"")
+            return len(val)>=24 and hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+val)
+        def do_GET(self):
+            if self.path not in ("/health","/v1/state"): return self.reply(404,{})
+            if self.path=="/v1/state" and not self.authorized("LAB_READ_TOKEN"):return self.reply(401,{})
+            try:
+                with contextlib.closing(Store(url,False)) as db:
+                    if self.path=="/health":
+                        h=db.get("heartbeat",{})
+                        return self.reply(200 if now_ms()-h.get("t",0)<90000 else 503,{"heartbeat":h.get("t")})
+                    data=db.get("snapshot")
+                    return self.reply(200 if data else 503,data or {"status":"starting"})
+            except Exception:return self.reply(503,{"status":"database unavailable"})
+        def do_POST(self):
+            if self.path!="/v1/control": return self.reply(404,{})
+            if not self.authorized("LAB_ADMIN_TOKEN"):return self.reply(401,{})
+            try:
+                n=int(self.headers.get("Content-Length",0))
+                if not 1<=n<=8192: return self.reply(400,{})
+                data=json.loads(self.rfile.read(n))
+                with contextlib.closing(Store(url,False)) as db,db.tx():
+                    if set(data)=={"kill"} and type(data["kill"])==bool: db.set("kill",data["kill"])
+                    elif set(data)=={"rules"} and isinstance(data["rules"],dict):
+                        changes={**db.get("rules",{}),**data["rules"]};Rules.load(changes);db.set("rules",changes)
+                    else:return self.reply(400,{"error":"Invalid control"})
+                    db.event("control","Owner updated "+next(iter(data)))
+                return self.reply(200,{"saved":True})
+            except (ValueError,TypeError): return self.reply(400,{"error":"Invalid values"})
+            except Exception:return self.reply(503,{})
+    srv=ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","8080"))),API)
+    srv.timeout=1
+    while not STOP.is_set():srv.handle_request()
+    srv.server_close()
+
+def service(fn,url):
+    while not STOP.is_set():
+        try:
+            with contextlib.closing(Store(url,False)) as db: fn(db)
+        except Exception as exc:
+            log.warning("Restarting %s after %s",fn.__name__,type(exc).__name__)
+            STOP.wait(4)
+
+def main():
+    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    p=argparse.ArgumentParser();p.add_argument("mode",nargs="?",choices=("run","import","research","snapshot"),default="run");p.add_argument("--path")
+    args=p.parse_args();url=runtime_url()
+    with contextlib.closing(Store(url)) as db:
+        if args.mode=="import":print(enc(import_seed(db,args.path)));return
+        if args.mode=="snapshot":print(enc(snapshot(db)));return
+        if args.mode=="research":
+            setup(db,now_ms());evaluate(db,now_ms(),rules(db));open_holdouts(db,now_ms(),rules(db));return
+        if db.pg and not db.val("SELECT pg_try_advisory_lock(718731045)"):
+            raise SystemExit("Worker already running")
+        setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
+        db.event("startup","Worker acquired leadership")
+        for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
+        threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background)]
+        threads.append(threading.Thread(target=serve_http,args=(url,),daemon=True,name="api"))
+        for th in threads:th.start()
+        last_publish=0
+        try:
+            while not STOP.is_set():
+                t=now_ms()
+                if not all(th.is_alive() for th in threads):raise RuntimeError("Worker thread exited")
+                db.set("heartbeat",dict(t=t,boot=BOOT,mode="paper"))
+                if t-last_publish>=30000:
+                    db.set("snapshot",snapshot(db,t));last_publish=t
+                STOP.wait(5)
+        finally:
+            STOP.set()
+            for th in threads:th.join(timeout=4)
+
+if __name__=="__main__": main()
