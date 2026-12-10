@@ -58,3 +58,67 @@ def test_sparse_paper_cannot_become_champion(monkeypatch):
     with d.tx():review(d,t,Rules())
     assert not d.val("SELECT id FROM accounts WHERE role='champion'")
     d.close()
+
+def test_bootstrap_resolves_large_search_without_softening_the_threshold():
+    from ethlab.research import bootstrap
+    daily = np.linspace(.001, .003, 120)
+    family = 120
+    strong = bootstrap(daily, 42, multiplicity=family)
+    assert strong["p_status"] == "complete"
+    assert strong["draws"] == strong["planned_draws"] == 12000
+    assert strong["p"] == 1 / 12001 and family * strong["p"] < .05
+    initial = bootstrap(daily, 42)
+    assert initial["lower_return"] == strong["lower_return"]
+    assert initial["drawdown95"] == strong["drawdown95"]
+    weak = bootstrap(-daily, 42, multiplicity=family)
+    assert weak["p_status"] == "rejection_certain" and weak["draws"] < weak["planned_draws"]
+    assert .05 <= family * weak["p_lower"] <= family * weak["p"]
+    unfinished = bootstrap(daily, 42, multiplicity=family, cpu_deadline=0)
+    assert unfinished["p_status"] == "cpu_budget" and family * unfinished["p"] >= .05
+
+def test_bootstrap_block_sums_match_full_resampled_paths():
+    from ethlab.research import bootstrap
+    daily = np.random.default_rng(91).normal(.0003, .01, 97)
+    n = 1024
+    block = 5
+    starts = np.random.default_rng(32).integers(len(daily), size=(n, 20))
+    paths = daily[((starts[:, :, None] + np.arange(block)) % len(daily)).reshape(n, -1)[:, :len(daily)]]
+    vanilla_p = (1 + ((paths - daily.mean()).mean(axis=1) >= daily.mean()).sum()) / (n + 1)
+    result = bootstrap(daily, 32)
+    assert result["p"] == result["p_lower"] == vanilla_p
+    assert result["risk_draws"] == n
+
+def test_trial_family_is_fixed_across_restarts_and_counts_previous_trials():
+    from ethlab.research import trial_family_size
+    d = Store("sqlite:///:memory:")
+    for ident in ("older/v/validation", "g2/item/validation"):
+        d.sql("INSERT INTO experiments VALUES (?,?, 'validation',0,0,1,'{}')", (ident, "v"))
+    assert trial_family_size(d, "g2", 6) == 7
+    d.sql("INSERT INTO experiments VALUES ('another/v/validation','v','validation',0,0,1,'{}')")
+    assert trial_family_size(d, "g2", 6) == 7
+    assert trial_family_size(d, "g3", 2) == 5
+    d.close()
+
+def test_live_storage_retention_preserves_fills_and_hourly_features():
+    from ethlab.batch import observed_books
+    from ethlab.worker import expire_observations
+    d = Store("sqlite:///:memory:")
+    now = START + DAY
+    r = Rules.load({"tape_retention_minutes": 5, "book_retention_minutes": 10})
+    for i, age in enumerate([11, 7, 5, 1]):
+        t = now - age * MINUTE
+        d.sql("INSERT INTO tape VALUES (?,?,100,1,0)", (i, t))
+        d.sql("INSERT INTO books VALUES (?,?,99,101,1,1,'[]')", (t, i))
+    d.sql("INSERT INTO book_features VALUES (?,3,0.2)", (START,))
+    d.sql("INSERT INTO fills VALUES ('v',?,1,'buy',100,1,0.1,NULL,'test')", (START,))
+    expire_observations(d, now, r)
+    assert d.val("SELECT count(*) FROM tape") == 2
+    assert d.val("SELECT count(*) FROM books") == 3
+    assert observed_books(d, now - 7 * MINUTE, now)["observed_book_span_s"] == 360
+    assert observed_books(d, now, now + MINUTE)["observed_book_span_s"] is None
+    expire_observations(d, now + MINUTE, r)
+    assert d.val("SELECT count(*) FROM tape") == 2
+    expire_observations(d, now + 5 * MINUTE, r)
+    assert d.val("SELECT count(*) FROM tape") == 0
+    assert d.val("SELECT count(*) FROM fills") == d.val("SELECT count(*) FROM book_features") == 1
+    d.close()

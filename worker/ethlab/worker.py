@@ -140,15 +140,20 @@ def live(db):
             db.event("disconnect",type(e).__name__);STOP.wait(backoff+random.random())
             backoff=min(60,backoff*2)
 
+def expire_observations(db, t, r):
+    if t - db.get("dense_retention_at", 0) < 5 * MINUTE:
+        return
+    with db.tx():
+        db.sql("DELETE FROM tape WHERE t<?", (t - r.tape_retention_minutes * MINUTE,))
+        db.sql("DELETE FROM books WHERE t<?", (t - r.book_retention_minutes * MINUTE,))
+        db.set("dense_retention_at", t)
+
 def housekeeping(db,t):
     day=t//DAY
     if db.get("maintenance_day")==day: return
     with db.tx():
         seed_archives(db,t)
         reports(db,t)
-        # Keep dense observations for 48h. Official aggregate-trade archives are checkpointed independently.
-        db.sql("DELETE FROM tape WHERE t<?",(t-2*DAY,))
-        db.sql("DELETE FROM books WHERE t<?",(t-30*DAY,))
         db.sql("DELETE FROM candles WHERE tf='1m' AND t<?",(min(t-7*DAY,db.get("archive_tail",0)),))
         db.set("maintenance_day",day)
     notify_reports(db)
@@ -173,6 +178,7 @@ def background(db):
     while not STOP.is_set():
         t=now_ms();r=rules(db)
         try:
+            expire_observations(db,t,r)
             if t-last_rest>=60000:
                 sync_rest(db,t);last_rest=t
             housekeeping(db,t)

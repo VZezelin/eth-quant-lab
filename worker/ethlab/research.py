@@ -48,20 +48,68 @@ def run(x,s,a,b,r,bench=False):
     signal=causal(z,s)
     return simulate(y,signal[choose],s,r,benchmark=bench)
 
-def bootstrap(daily,seed,n=1024):
-    """Stationary-length moving-block Monte Carlo, using daily marked-to-market returns."""
-    v=np.asarray(daily,dtype=float)
-    if len(v)<12:
-        return {"p":1.,"lower_return":None,"drawdown95":None}
-    rng=np.random.default_rng(seed); block=max(3,round(len(v)**(1/3)))
-    starts=rng.integers(len(v),size=(n,math.ceil(len(v)/block)))
-    ix=(starts[:,:,None]+np.arange(block))%len(v)
-    sample=v[ix.reshape(n,-1)[:,:len(v)]]
-    centered=sample-v.mean()
-    p=(1+np.sum(centered.mean(1)>=v.mean()))/(1+n)
-    curves=np.cumprod(1+sample,axis=1); curves=np.column_stack((np.ones(n),curves))
-    dd=np.max(1-curves/np.maximum.accumulate(curves,axis=1),axis=1)
-    return dict(p=float(p),lower_return=float(np.quantile(curves[:,-1]-1,.05)),drawdown95=float(np.quantile(dd,.95)))
+def bootstrap(daily, seed, n=1024, *, multiplicity=1, cpu_deadline=None):
+    """Circular block bootstrap with a prespecified, multiplicity-aware null sample."""
+    v = np.asarray(daily, dtype=float)
+    if len(v) < 12:
+        return dict(p=1., lower_return=None, drawdown95=None, draws=0, p_status="insufficient_data")
+    if n < 1 or multiplicity < 1 or not np.isfinite(v).all():
+        raise ValueError("Invalid bootstrap inputs")
+    # The smallest adjusted p-value stays below 0.01 as the search grows.
+    planned = max(n, 100 * multiplicity)
+    block = max(3, round(len(v) ** (1 / 3)))
+    blocks = math.ceil(len(v) / block)
+    last = len(v) - (blocks - 1) * block
+    rng = np.random.default_rng(seed)
+    extended = np.r_[v, v[:block-1]]
+    windows = np.lib.stride_tricks.sliding_window_view(extended, block)
+    block_sums = windows.sum(axis=1)
+    last_sums = windows[:, :last].sum(axis=1)
+    # Centering the null returns is equivalent to comparing an uncentered
+    # resampled sum with twice the observed sum.
+    null_threshold = 2 * v.sum()
+    hits = draws = 0
+    returns, drawdowns = [], []
+    status = "complete"
+    while draws < planned:
+        count = min(256, planned - draws)
+        starts = rng.integers(len(v), size=(count, blocks))
+        sums = block_sums[starts[:, :-1]].sum(axis=1) + last_sums[starts[:, -1]]
+        hits += int(np.count_nonzero(sums >= null_threshold))
+        risk_count = min(count, max(0, n - draws))
+        if risk_count:
+            paths = windows[starts[:risk_count]].reshape(risk_count, -1)[:, :len(v)]
+            equity = np.cumprod(1 + paths, axis=1)
+            peaks = np.maximum(1., np.maximum.accumulate(equity, axis=1))
+            returns.extend(equity[:, -1] - 1)
+            drawdowns.extend(np.max(1 - equity / peaks, axis=1))
+        draws += count
+        if n <= draws < planned:
+            if (hits + 1) * multiplicity >= .05 * (planned + 1):
+                status = "rejection_certain"
+                break
+            if cpu_deadline is not None and time.process_time() >= cpu_deadline:
+                status = "cpu_budget"
+                break
+    # With unfinished draws even the upper bound assumes all unseen draws hit.
+    # This never admits a strategy on a favorable interim estimate.
+    return dict(p=(1 + hits + planned - draws) / (1 + planned),
+                p_lower=(1 + hits) / (1 + planned), p_status=status,
+                draws=draws, planned_draws=planned, risk_draws=n,
+                lower_return=float(np.quantile(returns, .05)),
+                drawdown95=float(np.quantile(drawdowns, .95)))
+
+def trial_family_size(db, group, planned):
+    """Freeze the correction before validation, including across process restarts."""
+    key = "trial_family/" + group
+    with db.tx():
+        size = db.get(key)
+        if size is None:
+            previous = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND id NOT LIKE ?",
+                              (group + "/%",))
+            size = previous + planned
+            db.set(key, size)
+    return size
 
 def score(m):
     return min(4.,max(-4.,m.get("sharpe") or 0.))*.10 + m["net_return"] - 1.7*m["drawdown"] - .0001*m["turnover"]
@@ -127,7 +175,7 @@ def evaluate(db,t,r):
     if saved is None:
         saved=[(s.payload(),method,parent) for s,method,parent in candidates(day,prior,train,r.trials_per_day,ml_ok,train.imb.notna().mean()>.97)]
         db.set(key,saved)
-    multiplicity=int(db.val("SELECT count(*) FROM experiments WHERE stage='validation'"))+len(saved)
+    multiplicity=trial_family_size(db,batch,len(saved))
     for payload,method,parent in saved:
         if time.process_time()-start_cpu>r.research_cpu_seconds: return
         s=Spec(**payload)
@@ -145,7 +193,10 @@ def evaluate(db,t,r):
             ends=np.r_[np.where(by[1:]!=by[:-1])[0],len(by)-1]
             for rr,idx in zip(fm["daily_returns"],ix[ends]):
                 regime_days[rg[idx]].append(float(rr))
-        stress=bootstrap(daily,stable_seed(s.id))
+        stress=bootstrap(daily,stable_seed(s.id),multiplicity=multiplicity,
+                         cpu_deadline=start_cpu+r.research_cpu_seconds)
+        if stress["p_status"]=="cpu_budget":
+            return
         altered=replace(r,spread_bps=r.spread_bps*2,slippage_bps=r.slippage_bps*2,taker_bps=r.taker_bps*1.5,maker_bps=r.maker_bps*1.5)
         sm,_,_=run(x,s,cutoff-90*DAY+EMBARGO,cutoff,altered)
         neighbors=[]
@@ -194,7 +245,7 @@ def open_holdouts(db,t,r):
     for ident in ids:
         s=Spec(**json.loads(db.val("SELECT spec FROM versions WHERE id=?",(ident,))))
         m,_,_=run(data,s,a,b,r)
-        mc=bootstrap(m["daily_returns"],stable_seed(ident+str(a)))
+        mc=bootstrap(m["daily_returns"],stable_seed(ident+str(a)),multiplicity=len(ids))
         z=compact(m)
         z.update(benchmarks=base,monte_carlo=mc,passed=bool(m["net_return"]>0 and m["drawdown"]<r.max_drawdown and m["closes"]>=4 and mc["p"]*len(ids)<.05))
         results.append((s,z))

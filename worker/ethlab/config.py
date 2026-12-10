@@ -30,6 +30,8 @@ class Rules:
     trials_per_day: int = 6
     archive_jobs_per_hour: int = 12
     archive_budget_mb: int = 1400
+    tape_retention_minutes: int = 2880
+    book_retention_minutes: int = 43200
     research_cpu_seconds: int = 120
     paper_min_days: int = 30
     paper_min_closes: int = 20
@@ -44,7 +46,8 @@ class Rules:
                   "tick": (1e-9,100),"step": (1e-9,1),"min_qty": (1e-9,20),"max_qty": (.01,1e10),
                   "min_notional": (.01,1e6),"max_position": (.01,1),"daily_loss": (.001,.99),
                   "max_drawdown": (.001,.99),"vol_ceiling": (.001,1),"max_age_s": (1,300),
-                  "max_active": (1,24),"trials_per_day": (1,32),"archive_jobs_per_hour": (1,60),
+                  "max_active": (1,24),"trials_per_day": (1,32),"archive_jobs_per_hour": (0,60),
+                  "tape_retention_minutes": (5,43200),"book_retention_minutes": (5,43200),
                   "archive_budget_mb": (100,4096),"research_cpu_seconds": (1,900),
                   "paper_min_days": (1,365),"paper_min_closes": (1,1000),"degrade_drawdown": (.001,.99)}
         if set(data) - set(bounds):

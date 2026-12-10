@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import threading
+import time
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from .config import DAY,Rules,runtime_url
@@ -51,6 +52,12 @@ def write_view(db,state_path,t):
     tmp.write_text(enc(data));os.replace(tmp,dest)
     return data
 
+def observed_books(db, start, finish):
+    row = db.row("SELECT count(*) AS n, min(t) AS first, max(t) AS last FROM books WHERE t>=? AND t<=?",
+                 (start, finish))
+    return {"book_samples": row["n"], "first_book_ms": row["first"], "last_book_ms": row["last"],
+            "observed_book_span_s": (row["last"] - row["first"]) / 1000 if row["n"] else None}
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--state",default="/ledger/state/dashboard.json")
@@ -89,17 +96,22 @@ def main():
             with contextlib.closing(Store(url,False)) as own:
                 live(own)
         thread=threading.Thread(target=observe,daemon=True)
+        stream_start=now_ms()
+        observation_deadline=time.monotonic()+args.observe
         thread.start()
         try:
             r=rules(db);evaluate(db,t,r);open_holdouts(db,t,r);consider(db,t,r)
             with db.tx():review(db,t,r)
-            STOP.wait(max(0.,args.observe-(now_ms()-t)/1000))
+            STOP.wait(max(0.,observation_deadline-time.monotonic()))
         finally:
             STOP.set();thread.join(timeout=7)
         finished=now_ms()
         with db.tx():
             reports(db,finished);db.set("batch_day",day)
-            db.set("last_batch",{"start":t,"finish":finished,"observation_s":args.observe})
+            coverage=observed_books(db,stream_start,finished)
+            db.set("last_batch",{"start":t,"finish":finished,"requested_observation_s":args.observe,**coverage})
+            if not coverage["book_samples"]:
+                db.event("data_quality","No order book snapshots during the scheduled observation",finished)
             db.set("heartbeat",{"t":finished,"boot":t,"mode":"scheduled-complete"})
             db.set("market_ready",False);db.set("stream",{"state":"scheduled-idle","t":finished})
             db.event("batch","Daily research pass committed",finished)
