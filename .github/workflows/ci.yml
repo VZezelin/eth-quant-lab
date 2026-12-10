@@ -30,3 +30,36 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test && npm run build
+  release-worker:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: container_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify the worker container
+        env:
+          LAB_TEST_POSTGRES: postgresql://postgres:ci-only@127.0.0.1:5432/container_test
+        run: |
+          docker build --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "ethlab-worker:$GITHUB_SHA" worker
+          bash ops/smoke-container.sh "ethlab-worker:$GITHUB_SHA"
+      - name: Publish verified worker image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/worker:$GITHUB_SHA"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "ethlab-worker:$GITHUB_SHA" "$image"
+          docker push "$image"
+          docker logout ghcr.io
