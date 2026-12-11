@@ -70,7 +70,7 @@ def sync_rest(db,t):
 def archive_job(db,job,r):
     kind,period=json.loads(job["args"])
     if db.val("SELECT sha FROM archives WHERE kind=? AND period=?",(kind,period)): return
-    used=db.val("SELECT SUM(size) FROM archives") or 0
+    used=db.val("SELECT SUM(length(data)) FROM archives") or 0
     remaining=int(r.archive_budget_mb*1024**2-used)
     if kind=="aggTrades": remaining-=64*1024**2
     if remaining<1000000: raise ValueError("Archive storage budget reached")

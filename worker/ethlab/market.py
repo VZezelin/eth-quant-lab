@@ -135,6 +135,15 @@ def save_archive(db,kind,period,data,sha):
             db.event("data_quality",f"{period} {kind}: {gaps} missing minutes or trade sequences")
     return {"period":period,"rows":rows,"gaps":gaps,"sha256":sha}
 
+def archive_bytes(db, kind, period):
+    row = db.row("SELECT data,sha,size FROM archives WHERE kind=? AND period=?", (kind, period))
+    if row["data"]:
+        return bytes(row["data"])
+    payload, digest = download(kind, period, int(row["size"]))
+    if digest != row["sha"] or len(payload) != row["size"]:
+        raise ValueError("Published archive differs from the stored manifest")
+    return payload
+
 def history(db,tf,a,b):
     if tf not in FRAMES or b<=a:
         raise ValueError("Invalid history range")
@@ -147,7 +156,7 @@ def history(db,tf,a,b):
     for item in db.rows("SELECT period FROM archives WHERE kind='1m' ORDER BY period"):
         start,end=bounds(item["period"])
         if start<b and end>a:
-            blob=db.val("SELECT data FROM archives WHERE kind='1m' AND period=?",(item["period"],))
+            blob=archive_bytes(db,"1m",item["period"])
             piece=[r for x in zipped_rows(bytes(blob)) if a<=(r:=candle(x))[0]<b]
             if piece:
                 data.append(df(piece))

@@ -1,7 +1,7 @@
 """Track missing exchange minutes and reconcile them against the public REST source."""
 from .config import DAY,MINUTE
 from .db import now_ms
-from .market import INSERT_BAR,bounds,candle,history,ms,public,rollup,zipped_rows
+from .market import INSERT_BAR,archive_bytes,bounds,candle,history,ms,public,rollup,zipped_rows
 
 def register(db,period,sha,times):
     start,end=bounds(period)
@@ -18,7 +18,7 @@ def register(db,period,sha,times):
 def reconcile(db,t):
     unaudited=db.row("SELECT a.period,a.sha FROM archives a LEFT JOIN archive_audits u ON u.period=a.period AND u.sha=a.sha WHERE a.kind='1m' AND a.gaps>0 AND u.period IS NULL ORDER BY a.period LIMIT 1")
     if unaudited:
-        blob=db.val("SELECT data FROM archives WHERE kind='1m' AND period=?",(unaudited["period"],))
+        blob=archive_bytes(db,"1m",unaudited["period"])
         with db.tx():register(db,unaudited["period"],unaudited["sha"],(ms(x[0]) for x in zipped_rows(bytes(blob))))
     gap=db.row("SELECT * FROM gaps WHERE status='pending' AND retry_at<=? ORDER BY retry_at,a LIMIT 1",(t,))
     if not gap:return

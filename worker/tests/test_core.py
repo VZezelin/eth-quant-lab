@@ -156,3 +156,17 @@ def test_postgres_transactions_and_numeric_projection():
         assert d.get(prefix)=={"a":2}
         assert json.loads(enc(d.val("SELECT SUM(v) FROM (VALUES (1::bigint),(3::bigint)) AS foo(v)")))==4
         d.sql("DELETE FROM kv WHERE k=?",(prefix,))
+
+def test_cold_archive_must_match_saved_manifest(monkeypatch):
+    from ethlab.market import archive_bytes
+    import pytest
+    db = Store("sqlite:///:memory:")
+    data, sha = archived([0, 1, 2])
+    save_archive(db, "1m", "2019-01-01", data, sha)
+    db.sql("UPDATE archives SET data=?", (b"",))
+    monkeypatch.setattr("ethlab.market.download", lambda *_: (data, sha))
+    assert archive_bytes(db, "1m", "2019-01-01") == data
+    monkeypatch.setattr("ethlab.market.download", lambda *_: (data, "other"))
+    with pytest.raises(ValueError):
+        archive_bytes(db, "1m", "2019-01-01")
+    db.close()
