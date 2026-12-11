@@ -190,7 +190,7 @@ def background(db):
                 if used+r.research_cpu_seconds<=4*r.research_cpu_seconds:
                     before=time.process_time()
                     db.set("cpu_reservations",{day:used+r.research_cpu_seconds})
-                    try: evaluate(db,t,r);open_holdouts(db,t,r);consider(db,t,r)
+                    try: evaluate(db,t,r,bulk=True);open_holdouts(db,t,r);consider(db,t,r)
                     finally:
                         actual=math.ceil(time.process_time()-before)
                         db.set("cpu_reservations",{day:used+actual})

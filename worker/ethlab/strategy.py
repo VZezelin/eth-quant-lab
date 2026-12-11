@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
-FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml")+COMBINATIONS
+FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
 
@@ -110,6 +110,8 @@ def targets(x,s):
         out=state(osc<.12*k,osc>.8)
     elif fam=="donchian": out=state(c>high,c<x.l.shift(1).rolling(f).min())
     elif fam=="fibonacci": out=state((c<high-.382*(high-low))&(c>slow),c<high-.618*(high-low))
+    elif fam=="dual_momentum":
+        out=(c.pct_change(f,fill_method=None)>.001*k)&(c.pct_change(n,fill_method=None)>.004*k)
     elif fam=="momentum": out=c.pct_change(n)>.005*k
     elif fam=="trend_reclaim":
         prior_dip = (x.l.shift(1) < ema.shift(1) - .25*k*atr.shift(1))

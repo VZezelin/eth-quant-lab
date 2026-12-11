@@ -156,7 +156,7 @@ def setup(db,t):
     from .bookstudy import reserve
     reserve(db,t)
 
-def evaluate(db,t,r):
+def evaluate(db,t,r,*,bulk=False):
     start_cpu=time.process_time()
     cutoff=db.get("design_cutoff")
     if cutoff is None:
@@ -165,6 +165,8 @@ def evaluate(db,t,r):
     windows = 24 if r.trials_per_day > 32 else 8
     slot = (t % DAY) // (DAY // windows)
     batch = f"g{day}h{slot}" if windows == 24 else f"g{day}s{slot}"
+    if bulk:
+        batch = f"bulk-{t // (15*MINUTE)}"
     pending = db.get("research_pending_batch")
     if pending and pending["day"] == day:
         batch = pending["batch"]
@@ -183,6 +185,8 @@ def evaluate(db,t,r):
         count = min(math.ceil(r.trials_per_day / windows), quota - used)
         if pilot:
             count = min(len(COMBINATIONS), r.trials_per_day - used)
+        if bulk and not pilot:
+            count = 8
         if count <= 0:
             return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
@@ -203,9 +207,16 @@ def evaluate(db,t,r):
     # Persist the whole candidate list before running any trials, including after restarts.
     if saved is None:
         saved=[(s.payload(),method,parent) for s,method,parent in candidates(stable_seed(batch),prior,train,count,ml_ok,train.imb.notna().mean()>.97)]
+        if batch.startswith("bulk-"):
+            from .screen import screen
+            best, summary = screen(train,stable_seed(batch),r,4)
+            saved = [(s.payload(),"train_screen",None) for s in best] + saved[:4]
         if batch.startswith("combo1-"):
             saved = [(Spec(family).payload(), "combination_pilot", None) for family in COMBINATIONS[:count]]
         with db.tx():
+            if batch.startswith("bulk-"):
+                db.set("screen/"+batch,summary)
+                print(f"BULK_SCREEN {batch} {summary}",flush=True)
             db.set(key,saved)
             db.set("research_pending_batch", {"day": day, "batch": batch})
     multiplicity=trial_family_size(db,batch,len(saved))
