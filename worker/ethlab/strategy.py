@@ -127,13 +127,17 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
     """Mutate/cross parents and maximize a Gaussian-process upper confidence bound on train scores."""
     rng=np.random.default_rng(seed)
     families=[f for f in FAMILIES if (f!="ml" or ml_ok) and (f!="imbalance" or book_ok)]
+    family_counts = {name: sum(s.family == name for s, _ in previous) for name in families}
+    least_tested = min(family_counts.values())
+    explore = str(rng.choice([name for name in families if family_counts[name] == least_tested]))
     previous=sorted(previous,key=lambda r:r[1],reverse=True)[:36]
-    def draw():
+    def draw(family=None):
         f=int(rng.choice([4,6,8,12,16,24]))
         n=int(rng.choice([32,48,64,96,120]))
-        fam=str(rng.choice(families))
+        fam=family or str(rng.choice(families))
         return Spec(fam,f,n,round(float(rng.uniform(.45,2.5)),2),str(rng.choice(FILTERS)),
                     "limit" if fam=="grid" else "market",fit_model(train,f,n) if fam=="ml" else ())
+    exploration = draw(explore)
     pool=[draw() for _ in range(max(28,count*8))]
     def vector(s):
         return [s.fast/24,s.slow/120,s.level/3,*[int(s.family==f) for f in FAMILIES],*[int(s.gate==v) for v in FILTERS]]
@@ -158,4 +162,6 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
                 s=replace(s,family=p.family,fast=p.fast,gate=p.gate,weights=(),order=p.order)
                 parent=p.id
                 method="genetic"
+        if i == count - 1:
+            s, method, parent = exploration, "family_exploration", None
         yield s,method,parent
