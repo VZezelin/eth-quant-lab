@@ -122,3 +122,39 @@ def test_live_storage_retention_preserves_fills_and_hourly_features():
     assert d.val("SELECT count(*) FROM tape") == 0
     assert d.val("SELECT count(*) FROM fills") == d.val("SELECT count(*) FROM book_features") == 1
     d.close()
+
+
+def test_search_schedule_preserves_operator_settings_and_daily_quota(monkeypatch):
+    from ethlab.research import evaluate
+    d = Store("sqlite:///:memory:")
+    setup(d, START)
+    assert d.get("rules")["trials_per_day"] == 32
+    d.set("rules", {"trials_per_day": 8})
+    setup(d, START)
+    assert d.get("rules")["trials_per_day"] == 8
+    d.sql("INSERT INTO experiments VALUES (?,?,?,?,?,?,?)",
+          ("legacy", BASE[2].id, "validation", START, 0, 1, "{}"))
+    reads = []
+    def empty_history(*args):
+        reads.append(1)
+        return pd.DataFrame()
+    monkeypatch.setattr("ethlab.research.history", empty_history)
+    rules = Rules.load(d.get("rules"))
+    evaluate(d, START, rules)
+    assert reads == []
+    evaluate(d, START + 3 * HOUR, rules)
+    assert reads == [1]
+    d.set("completed_generation", f"g{START // DAY}s1")
+    evaluate(d, START + 3 * HOUR, rules)
+    assert reads == [1]
+    d.close()
+
+
+def test_candidate_batch_explores_underrepresented_families():
+    from ethlab.strategy import Spec, candidates
+    previous = [(Spec("ema"), 1.0)] * 12
+    results = list(candidates(42, previous, pd.DataFrame(), 4))
+    spec, method, parent = results[-1]
+    assert len(results) == 4 and method == "family_exploration"
+    assert spec.family not in ("ema", "ml", "imbalance") and parent is None
+    assert results == list(candidates(42, previous, pd.DataFrame(), 4))
