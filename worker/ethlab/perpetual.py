@@ -105,6 +105,8 @@ def observe(db,t):
     # Freeze a prospective shadow observation at the first live bid/ask of each hour.
     def get(endpoint,**params):
         res=requests.get(API+endpoint,params=dict(symbol="ETHUSDT",**params),timeout=(4,8))
+        if not res.ok:
+            print("PERP_FEED_STATUS",endpoint,res.status_code,flush=True)
         res.raise_for_status()
         return res.json()
     bars=get("klines",interval="1h",limit=200)
@@ -148,7 +150,28 @@ def observe(db,t):
         db.set(KEY+"/accounts",state)
     print("PERP_FORWARD",t,record["long"],record["short"],"fills",len(record["fills"]),flush=True)
 
+def prospective_month(db,t):
+    # Only months that started after registration can enter this forward record.
+    anchor=db.get(KEY+"/forward_start")
+    if anchor is None:
+        db.set(KEY+"/forward_start",t)
+        return
+    now=pd.Timestamp(t,unit="ms",tz="UTC")
+    month=now.normalize().replace(day=1)-pd.offsets.MonthBegin(1)
+    if int(month.timestamp()*1000)<anchor:
+        return
+    period=month.strftime("%Y-%m")
+    key=KEY+"/forward_month/"+period
+    if db.get(key) is not None:
+        return
+    prev=history((month-pd.offsets.MonthBegin(1)).strftime("%Y-%m"))
+    new=history(period)
+    results=replay(pd.concat([prev,new]),new.index[0],new.index[-1]+HOUR)
+    db.set(key,results)
+    print("PERP_FORWARD_MONTH",period,results,flush=True)
+
 def cycle(db,t):
+    prospective_month(db,t)
     result=db.get(KEY+"/result")
     if result is None:
         # Nine development months, one untouched quarter. Fixed before loading returns.
@@ -166,5 +189,5 @@ def cycle(db,t):
             result.update(chosen=chosen,holdout=final)
         db.set(KEY+"/result",result)
         print("PERP_RESEARCH",result,flush=True)
-    if db.get(KEY+"/live/"+str(t//HOUR)) is None:
+    if db.get(KEY+"/live/"+str(t//HOUR)) is None or db.get(KEY+"/accounts") is None:
         observe(db,t)
