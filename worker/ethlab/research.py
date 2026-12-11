@@ -8,7 +8,7 @@ from .config import DAY, MINUTE, START, SEED_CASH
 from .db import enc,now_ms
 from .execution import Account,simulate
 from .market import history
-from .strategy import Spec, candidates, context, targets, fit_model
+from .strategy import COMBINATIONS, Spec, candidates, context, targets, fit_model
 
 HOUR=60*MINUTE
 WARM=192
@@ -168,7 +168,11 @@ def evaluate(db,t,r):
     pending = db.get("research_pending_batch")
     if pending and pending["day"] == day:
         batch = pending["batch"]
-    if db.get("completed_generation") == batch:
+    pilot = (not pending and r.trials_per_day == 96 and not db.get("combination_pilot_v1")\
+             and bool(db.val("SELECT count(*) FROM experiments WHERE stage='benchmark'")))
+    if pilot:
+        batch = f"combo1-{day}"
+    if db.get("completed_generation") == batch or db.get("finished/" + batch):
         return
     key = "manifest/" + batch
     saved = db.get(key)
@@ -177,6 +181,8 @@ def evaluate(db,t,r):
                       (day * DAY, (day + 1) * DAY))
         quota = (slot + 1) * r.trials_per_day // windows
         count = min(math.ceil(r.trials_per_day / windows), quota - used)
+        if pilot:
+            count = min(len(COMBINATIONS), r.trials_per_day - used)
         if count <= 0:
             return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
@@ -197,6 +203,8 @@ def evaluate(db,t,r):
     # Persist the whole candidate list before running any trials, including after restarts.
     if saved is None:
         saved=[(s.payload(),method,parent) for s,method,parent in candidates(stable_seed(batch),prior,train,count,ml_ok,train.imb.notna().mean()>.97)]
+        if batch.startswith("combo1-"):
+            saved = [(Spec(family).payload(), "combination_pilot", None) for family in COMBINATIONS[:count]]
         with db.tx():
             db.set(key,saved)
             db.set("research_pending_batch", {"day": day, "batch": batch})
@@ -243,6 +251,8 @@ def evaluate(db,t,r):
             record(db,s,"training",a,train_end,{**compact(m),"score":score(m)},t,batch)
             record(db,s,"walk_forward",a,cutoff,wf,t,batch)
             record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
+        if batch.startswith("combo1-"):
+            print(f"PILOT_RESULT family={s.family} folds={[round(f['net_return'], 5) for f in folds]} closes={sum(f['closes'] for f in folds)} passed={bool(passed)}", flush=True)
     with db.tx():
         if db.get("completed_generation")==batch:return
         fresh=[x for x in db.rows("SELECT version,result FROM experiments WHERE stage='validation' AND id LIKE ?",(batch+"/%",)) if json.loads(x["result"])["passed"]]
@@ -252,7 +262,11 @@ def evaluate(db,t,r):
             from .bookstudy import control_start
             left=control_start(db,cutoff if last is None else max(last,(day+1)*DAY))
             db.sql("INSERT INTO cohorts VALUES (?,?,?,?,0) ON CONFLICT DO NOTHING",(left,left+HOLDOUT,enc(members),t))
-        db.set("completed_generation",batch)
+        if batch.startswith("combo1-"):
+            db.set("combination_pilot_v1", True)
+        db.set("finished/" + batch, True)
+        if not batch.startswith("combo1-"):
+            db.set("completed_generation",batch)
         db.set("research_pending_batch", None)
         db.event("generation",f"{len(saved)} proposed; {len(fresh)} passed validation")
         db.set("last_research_cpu_s",round(time.process_time()-start_cpu,2))

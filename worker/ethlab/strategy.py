@@ -5,7 +5,8 @@ from dataclasses import asdict, dataclass, replace
 import numpy as np
 import pandas as pd
 
-FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml")
+COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
+FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
 
@@ -110,6 +111,17 @@ def targets(x,s):
     elif fam=="donchian": out=state(c>high,c<x.l.shift(1).rolling(f).min())
     elif fam=="fibonacci": out=state((c<high-.382*(high-low))&(c>slow),c<high-.618*(high-low))
     elif fam=="momentum": out=c.pct_change(n)>.005*k
+    elif fam=="trend_reclaim":
+        prior_dip = (x.l.shift(1) < ema.shift(1) - .25*k*atr.shift(1))
+        buy = (slow > slow.shift(f)) & prior_dip & (c > ema) & (c > slow)
+        out = state(buy, (c < slow) | (c < ema - k*atr))
+    elif fam=="volume_squeeze":
+        width = sd / mean
+        compressed = width.shift(1) < width.shift(2).rolling(n).quantile(.25)
+        out = state(compressed & (c > high) & (vol > 1 + .2*k), c < ema)
+    elif fam=="failed_breakdown":
+        reclaim = (x.l < low - .1*k*atr) & (c > low) & (c > x.o)
+        out = state(reclaim, (c >= mean) | (c < low))
     elif fam=="grid":
         bands=((mean-c)/(atr*k).replace(0,np.nan)).clip(0,4)
         out=np.floor(bands)/4
