@@ -126,26 +126,27 @@ def test_live_storage_retention_preserves_fills_and_hourly_features():
 
 def test_search_schedule_preserves_operator_settings_and_daily_quota(monkeypatch):
     from ethlab.research import evaluate
+    today = START + 4 * 365 * DAY
     d = Store("sqlite:///:memory:")
-    setup(d, START)
+    setup(d, today)
     assert d.get("rules")["trials_per_day"] == 32
     d.set("rules", {"trials_per_day": 8})
-    setup(d, START)
+    setup(d, today)
     assert d.get("rules")["trials_per_day"] == 8
     d.sql("INSERT INTO experiments VALUES (?,?,?,?,?,?,?)",
-          ("legacy", BASE[2].id, "validation", START, 0, 1, "{}"))
+          ("legacy", BASE[2].id, "validation", today, 0, 1, "{}"))
     reads = []
     def empty_history(*args):
         reads.append(1)
         return pd.DataFrame()
     monkeypatch.setattr("ethlab.research.history", empty_history)
     rules = Rules.load(d.get("rules"))
-    evaluate(d, START, rules)
+    evaluate(d, today, rules)
     assert reads == []
-    evaluate(d, START + 3 * HOUR, rules)
+    evaluate(d, today + 3 * HOUR, rules)
     assert reads == [1]
-    d.set("completed_generation", f"g{START // DAY}s1")
-    evaluate(d, START + 3 * HOUR, rules)
+    d.set("completed_generation", f"g{today // DAY}s1")
+    evaluate(d, today + 3 * HOUR, rules)
     assert reads == [1]
     d.close()
 
