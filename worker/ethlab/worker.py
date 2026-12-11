@@ -260,6 +260,25 @@ def service(fn,url):
             log.warning("Restarting %s after %s",fn.__name__,type(exc).__name__)
             STOP.wait(4)
 
+def publish_checkpoint(db):
+    token = os.environ["LAB_SNAPSHOT_TOKEN"]
+    while not STOP.is_set():
+        snap = db.get("snapshot", {})
+        if snap.get("heartbeat", {}).get("boot") != BOOT or now_ms()-snap.get("asof",0)>90000:
+            STOP.wait(5)
+            continue
+        try:
+            response = requests.post("https://eth-quant-lab.vercel.app/api/worker-checkpoint",
+                json={**snap, "run_mode":"railway"}, headers={"Authorization":"Bearer "+token},
+                timeout=(6,50), allow_redirects=False)
+            response.raise_for_status()
+            if response.status_code!=204: raise ValueError("Unexpected acknowledgment")
+            log.info("Private dashboard checkpoint saved for %s", snap["asof"])
+            STOP.wait(1800)
+        except (requests.RequestException, ValueError) as err:
+            log.warning("Dashboard delivery failed: %s", type(err).__name__)
+            STOP.wait(300)
+
 def main():
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     p=argparse.ArgumentParser();p.add_argument("mode",nargs="?",choices=("run","import","research","snapshot"),default="run");p.add_argument("--path")
@@ -269,14 +288,23 @@ def main():
         if args.mode=="snapshot":print(enc(snapshot(db)));return
         if args.mode=="research":
             setup(db,now_ms());evaluate(db,now_ms(),rules(db));open_holdouts(db,now_ms(),rules(db));return
+        api = threading.Thread(target=serve_http,args=(url,),daemon=True,name="api")
         if db.pg and not db.val("SELECT pg_try_advisory_lock(718731045)"):
-            raise SystemExit("Worker already running")
+            if os.getenv("LAB_ROLLING_HANDOVER")!="1": raise SystemExit("Worker already running")
+            api.start()
+            deadline=time.monotonic()+120
+            while not db.val("SELECT pg_try_advisory_lock(718731045)"):
+                if time.monotonic()>=deadline: raise SystemExit("Leadership handover timed out")
+                time.sleep(1)
         setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
         db.event("startup","Worker acquired leadership")
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
         threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background)]
-        threads.append(threading.Thread(target=serve_http,args=(url,),daemon=True,name="api"))
+        if os.getenv("LAB_SNAPSHOT_TOKEN"):
+            threads.append(threading.Thread(target=service,args=(publish_checkpoint,url),daemon=True,name="dashboard"))
         for th in threads:th.start()
+        if not api.is_alive():api.start()
+        threads.append(api)
         last_publish=0
         try:
             while not STOP.is_set():

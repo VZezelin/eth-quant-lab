@@ -23,7 +23,7 @@ export default function Console({initial}){
  function go(name){setView(name);select(null);setOpen(false);search("");message("")}
  async function control(body){setBusy(true);try{const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});message(r.ok?"Saved. The worker will apply this control before its next market observation.":"Could not save. Check the value or retry after the current research run.");if(r.ok)await refresh()}finally{setBusy(false)}}
  const live=d.source==="worker"&&clock-(d.heartbeat?.t||0)<90000,market=live&&d.market_ready&&clock-(d.book?.t||0)<15000;
- const status=live?"Worker online":d.source==="scheduled"?"Daily research":d.source==="checkpoint"?"Saved checkpoint":"Worker offline",a=d.accounts||[],ex=d.experiments||[],book=d.book||{},cs=d.counts||{},ev=d.events||[];
+ const status=live?"Worker online":d.source==="scheduled"?"Daily research":d.run_mode==="railway"?"Railway · saved every 30 min":d.source==="checkpoint"?"Saved checkpoint":"Worker offline",a=d.accounts||[],ex=d.experiments||[],book=d.book||{},cs=d.counts||{},ev=d.events||[];
  const bars=(d.bars||[]).slice(-tf),marketSeries=[{name:"ETH/USDT",points:bars.map(x=>[x.t,x.c])}];
  const marketFrame=(d.frames?.[interval]||(interval==="1h"?d.bars:[])||[]).slice(-tf);
  const accounts=a.filter(v=>(role==="all"||v.role===role)&&(v.id+" "+v.role).toLowerCase().includes(q.toLowerCase())).sort((x,y)=>(y.metrics?.net_return??-Infinity)-(x.metrics?.net_return??-Infinity));
