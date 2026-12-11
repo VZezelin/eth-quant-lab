@@ -144,6 +144,11 @@ def setup(db,t):
             if settings.get("trials_per_day", 6) == 6:
                 db.set("rules", {**settings, "trials_per_day": 32})
             db.set("intraday_search_configured", True)
+        if not db.get("hourly_search_configured"):
+            settings = db.get("rules", {})
+            if settings.get("trials_per_day") == 32:
+                db.set("rules", {**settings, "trials_per_day": 96})
+            db.set("hourly_search_configured", True)
     if db.get("design_cutoff") is None:
         db.set("design_cutoff",t//DAY*DAY-HOLDOUT)
     for s in BASE:
@@ -157,8 +162,9 @@ def evaluate(db,t,r):
     if cutoff is None:
         return
     day = t // DAY
-    slot = (t % DAY) // (3 * HOUR)
-    batch = f"g{day}s{slot}"
+    windows = 24 if r.trials_per_day > 32 else 8
+    slot = (t % DAY) // (DAY // windows)
+    batch = f"g{day}h{slot}" if windows == 24 else f"g{day}s{slot}"
     pending = db.get("research_pending_batch")
     if pending and pending["day"] == day:
         batch = pending["batch"]
@@ -169,8 +175,8 @@ def evaluate(db,t,r):
     if saved is None:
         used = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",
                       (day * DAY, (day + 1) * DAY))
-        quota = (slot + 1) * r.trials_per_day // 8
-        count = min(math.ceil(r.trials_per_day / 8), quota - used)
+        quota = (slot + 1) * r.trials_per_day // windows
+        count = min(math.ceil(r.trials_per_day / windows), quota - used)
         if count <= 0:
             return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
@@ -195,13 +201,13 @@ def evaluate(db,t,r):
             db.set(key,saved)
             db.set("research_pending_batch", {"day": day, "batch": batch})
     multiplicity=trial_family_size(db,batch,len(saved))
+    rg=context(x)
     for payload,method,parent in saved:
         if time.process_time()-start_cpu>r.research_cpu_seconds: return
         s=Spec(**payload)
         if db.val("SELECT count(*) FROM experiments WHERE version=? AND stage='validation'",(s.id,)): continue
         m,_,_=run(x,s,a,train_end,r)
         folds=[]; daily=[]; regime_days={"bull":[],"bear":[],"range":[],"volatile":[]}
-        rg=context(x)
         for i in range(3):
             edge=cutoff-(3-i)*90*DAY
             left=edge+EMBARGO; right=edge+90*DAY

@@ -129,7 +129,7 @@ def test_search_schedule_preserves_operator_settings_and_daily_quota(monkeypatch
     today = START + 4 * 365 * DAY
     d = Store("sqlite:///:memory:")
     setup(d, today)
-    assert d.get("rules")["trials_per_day"] == 32
+    assert d.get("rules")["trials_per_day"] == 96
     d.set("rules", {"trials_per_day": 8})
     setup(d, today)
     assert d.get("rules")["trials_per_day"] == 8
@@ -159,3 +159,24 @@ def test_candidate_batch_explores_underrepresented_families():
     assert len(results) == 4 and method == "family_exploration"
     assert spec.family not in ("ema", "ml", "imbalance") and parent is None
     assert results == list(candidates(42, previous, pd.DataFrame(), 4))
+
+
+def test_hourly_quota_counts_existing_trials(monkeypatch):
+    from ethlab.research import evaluate
+    day = START + 4 * 365 * DAY
+    db = Store("sqlite:///:memory:")
+    setup(db, day)
+    rules = Rules.load(db.get("rules"))
+    for i in range(4):
+        db.sql("INSERT INTO experiments VALUES (?,?,?,?,?,?,?)",
+               (str(i), BASE[2].id, "validation", day, 0, 1, "{}"))
+    reads = []
+    def empty_history(*args):
+        reads.append(1)
+        return pd.DataFrame()
+    monkeypatch.setattr("ethlab.research.history", empty_history)
+    evaluate(db, day, rules)
+    assert not reads
+    evaluate(db, day + HOUR, rules)
+    assert reads == [1]
+    db.close()
