@@ -1,9 +1,6 @@
 """Read-only ETHUSDT perpetual research. One frozen rule, three directions."""
 import hashlib
-import io
-import zipfile
 import calendar
-import time
 import requests
 import numpy as np
 import pandas as pd
@@ -120,8 +117,36 @@ def observe(db,t):
     if not 0<bid<=ask or abs(t-int(bidask["time"]))>60000:
         raise ValueError("Stale perpetual quote")
     l,s=signals(df)
-    db.set(KEY+"/live/"+str(t//HOUR),dict(t=t,bid=bid,ask=ask,long=int(l[-1]),short=int(s[-1])))
-    print("PERP_FORWARD",t,int(l[-1]),int(s[-1]),flush=True)
+    state=db.get(KEY+"/accounts",{})
+    last=state.get("t",t)
+    funding=get("fundingRate",startTime=last+1,endTime=t,limit=1000) if last<t else []
+    if len(funding)>=1000:
+        raise ValueError("Funding catch-up requires pagination")
+    mid=(bid+ask)/2
+    record=dict(t=t,bid=bid,ask=ask,long=int(l[-1]),short=int(s[-1]),fills={})
+    for mode,side in zip(MODES,(int(l[-1]),int(s[-1]),int(l[-1]+s[-1]))):
+        acc=state.get(mode,dict(balance=10000.,qty=0.,peak=10000.,halt=False))
+        qty=acc["qty"]
+        balance=acc["balance"]+qty*(mid-state.get("mid",mid))
+        funding_cost=sum(qty*float(z["fundingRate"])*float(z["markPrice"]) for z in funding if last<int(z["fundingTime"])<=t)
+        balance-=funding_cost
+        peak=max(acc["peak"],balance)
+        halt=acc["halt"] or balance<=peak*.86
+        if halt: side=0
+        if side!=np.sign(qty):
+            target=side*max(0,balance)/(mid*(1+COST))
+            delta=target-qty
+            fill_px=ask*1.0005 if delta>0 else bid*.9995
+            fee=abs(delta)*fill_px*.001
+            balance-=delta*(fill_px-mid)+fee
+            record["fills"][mode]=dict(delta=delta,price=fill_px,fee=fee)
+            qty=target
+        state[mode]=dict(balance=balance,qty=qty,peak=peak,halt=halt,funding=funding_cost)
+    state.update(t=t,mid=mid)
+    with db.tx():
+        db.set(KEY+"/live/"+str(t//HOUR),record)
+        db.set(KEY+"/accounts",state)
+    print("PERP_FORWARD",t,record["long"],record["short"],"fills",len(record["fills"]),flush=True)
 
 def cycle(db,t):
     result=db.get(KEY+"/result")
