@@ -180,3 +180,18 @@ def test_hourly_quota_counts_existing_trials(monkeypatch):
     evaluate(db, day + HOUR, rules)
     assert reads == [1]
     db.close()
+
+
+def test_bulk_screen_uses_distinct_parameters_and_charges_next_open_turnover():
+    from ethlab.screen import screen
+    rules = Rules()
+    prices = 100 * np.exp(np.arange(600) * .01)
+    bars = pd.DataFrame({"t": START + np.arange(600)*HOUR, "o": prices, "c": prices})
+    selected, summary = screen(bars, 12, rules, 4)
+    assert summary["variants"] == 2048
+    assert len({spec.id for spec in selected}) == 4
+    assert summary["best_training_score"] > 0
+    # A flat execution price eliminates returns even with bullish close signals.
+    _, flat = screen(bars.assign(o=100.), 12, rules, 4)
+    assert flat["best_training_score"] < 0
+    assert selected == screen(bars, 12, rules, 4)[0]
