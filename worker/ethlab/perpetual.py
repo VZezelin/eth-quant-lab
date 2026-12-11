@@ -1,0 +1,145 @@
+"""Read-only ETHUSDT perpetual research. One frozen rule, three directions."""
+import hashlib
+import io
+import zipfile
+import calendar
+import time
+import requests
+import numpy as np
+import pandas as pd
+from .config import DAY, MINUTE
+from .market import zipped_rows
+
+HOUR = 60 * MINUTE
+ROOT = "https://data.binance.vision/data/futures/um/monthly"
+API = "https://fapi.binance.com/fapi/v1/"
+KEY = "perp-reclaim-v1"
+MODES = ("long", "short", "both")
+COST = .00165  # Per side: 10 bps fee, 1.5 half-spread, 5 slippage.
+MONTHS = [f"2025-{month:02}" for month in range(1,13)]
+
+def archive(kind, month):
+    suffix = "" if kind == "fundingRate" else "/1h"
+    tag = "fundingRate" if not suffix else "1h"
+    url = f"{ROOT}/{kind}/ETHUSDT{suffix}/ETHUSDT-{tag}-{month}.zip"
+    def get(url):
+        reply = requests.get(url, timeout=(4, 12))
+        reply.raise_for_status()
+        return reply
+    digest = get(url+".CHECKSUM").text.split()[0].lower()
+    blob = get(url).content
+    if len(blob)>2000000 or hashlib.sha256(blob).hexdigest()!=digest:
+        raise ValueError("Invalid futures archive")
+    return list(zipped_rows(blob))
+
+def history(month):
+    bars = archive("klines",month)
+    marks = archive("markPriceKlines",month)
+    rates = archive("fundingRate",month)
+    def stamp(x):
+        return int(x) if int(x)<10**14 else int(x)//1000
+    data = [[stamp(b[0]), *map(float,b[1:5])] for b in bars]
+    df = pd.DataFrame(data,columns=["t","o","h","l","c"]).set_index("t")
+    first = int(pd.Timestamp(month+"-01",tz="UTC").timestamp()*1000)
+    hours = calendar.monthrange(int(month[:4]),int(month[5:]))[1]*24
+    expected = np.arange(first,first+hours*HOUR,HOUR)
+    if not np.array_equal(df.index,expected) or [stamp(b[0]) for b in marks]!=list(expected):
+        raise ValueError("Incomplete futures price history")
+    df["fund"] = 0.
+    if not rates:
+        raise ValueError("Missing funding")
+    seen = set()
+    for ts,interval,rate,*_ in rates:
+        tick = stamp(ts)//HOUR*HOUR
+        if tick in seen or tick not in df.index or stamp(ts)-tick>60000:
+            raise ValueError("Unexpected funding schedule")
+        seen.add(tick)
+        # Hour-open mark approximates settlement mark at the funding timestamp.
+        df.loc[tick,"fund"] = float(rate)*float(marks[(tick-first)//HOUR][1])
+    if max(np.diff([first-HOUR]+sorted(seen)+[first+hours*HOUR]))>9*HOUR:
+        raise ValueError("Funding gap")
+    return df
+
+def signals(df):
+    x = df.copy()
+    x.index = pd.to_datetime(x.index,unit="ms",utc=True)
+    four = x.c.resample("4h").last()
+    trend = four.rolling(20).mean().diff(3)
+    regime = np.sign(trend.shift(1)).reindex(x.index,method="ffill")
+    avg = x.c.rolling(12).mean()
+    buy = (regime>0)&(x.l.shift(1)<=avg.shift(1))&(x.c>x.h.shift(1))
+    sell = (regime<0)&(x.h.shift(1)>=avg.shift(1))&(x.c<x.l.shift(1))
+    ls = pd.Series(np.nan,index=x.index)
+    ss = ls.copy()
+    ls[buy]=1
+    ls[(regime<=0)|(x.c<avg)]=0
+    ss[sell]=-1
+    ss[(regime>=0)|(x.c>avg)]=0
+    return ls.ffill().fillna(0).to_numpy(),ss.ffill().fillna(0).to_numpy()
+
+def replay(df,start,end):
+    long,short = signals(df)
+    idx = np.flatnonzero((df.index>=start)&(df.index<end))
+    output = {}
+    for mode,sig in zip(MODES,(long,short,long+short)):
+        cash=peak=10000.
+        qty=draw=0.
+        trades=0
+        for i in idx:
+            price=float(df.o.iloc[i])
+            cash-=qty*float(df.fund.iloc[i])
+            side=int(sig[i-1]) if i else 0
+            if side!=np.sign(qty):
+                trades+=int(qty!=0)
+                cash-=abs(qty)*price*COST
+                qty=side*max(0,cash)/(price*(1+COST))
+                cash-=abs(qty)*price*COST
+            next_px=float(df.o.iloc[i+1]) if i+1<len(df) and i!=idx[-1] else float(df.c.iloc[i])
+            cash+=qty*(next_px-price)
+            if i==idx[-1]:
+                cash-=abs(qty)*next_px*COST
+                trades+=int(qty!=0)
+            peak=max(peak,cash)
+            draw=max(draw,1-cash/peak)
+        output[mode]=dict(net=round(cash/10000-1,5),dd=round(draw,5),closed=trades)
+    return output
+
+def observe(db,t):
+    # Freeze a prospective shadow observation at the first live bid/ask of each hour.
+    def get(endpoint,**params):
+        res=requests.get(API+endpoint,params=dict(symbol="ETHUSDT",**params),timeout=(4,8))
+        res.raise_for_status()
+        return res.json()
+    bars=get("klines",interval="1h",limit=200)
+    rows=[[int(b[0]),*map(float,b[1:5])] for b in bars if int(b[6])<t]
+    df=pd.DataFrame(rows,columns=["t","o","h","l","c"]).set_index("t")
+    if len(df)<120 or df.index[-1]!=t//HOUR*HOUR-HOUR or not np.all(np.diff(df.index)==HOUR):
+        raise ValueError("Stale perpetual feed")
+    bidask=get("ticker/bookTicker")
+    bid,ask=float(bidask["bidPrice"]),float(bidask["askPrice"])
+    if not 0<bid<=ask or abs(t-int(bidask["time"]))>60000:
+        raise ValueError("Stale perpetual quote")
+    l,s=signals(df)
+    db.set(KEY+"/live/"+str(t//HOUR),dict(t=t,bid=bid,ask=ask,long=int(l[-1]),short=int(s[-1])))
+    print("PERP_FORWARD",t,int(l[-1]),int(s[-1]),flush=True)
+
+def cycle(db,t):
+    result=db.get(KEY+"/result")
+    if result is None:
+        # Nine development months, one untouched quarter. Fixed before loading returns.
+        parts=[history(m) for m in MONTHS[:9]]
+        df=pd.concat(parts)
+        val=[]
+        for lo,hi in [(3,6),(6,9)]:
+            val.append(replay(df,parts[lo].index[0],parts[hi-1].index[-1]+HOUR))
+        qualified=[k for k in MODES if all(v[k]["net"]>0 and v[k]["dd"]<.14 and v[k]["closed"]>=12 for v in val)]
+        result=dict(validation=val,qualified=qualified,cash_return=0)
+        if qualified:
+            chosen=max(qualified,key=lambda k:min(v[k]["net"] for v in val))
+            tail=pd.concat([history(m) for m in MONTHS[9:]])
+            final=replay(pd.concat([df,tail]),tail.index[0],tail.index[-1]+HOUR)[chosen]
+            result.update(chosen=chosen,holdout=final)
+        db.set(KEY+"/result",result)
+        print("PERP_RESEARCH",result,flush=True)
+    if db.get(KEY+"/live/"+str(t//HOUR)) is None:
+        observe(db,t)

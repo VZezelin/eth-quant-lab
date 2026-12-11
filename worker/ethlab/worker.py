@@ -174,7 +174,7 @@ def notify_reports(db):
         db.sql("UPDATE reports SET delivery=? WHERE id=?",(status,row["id"]))
 
 def background(db):
-    last_research=0; last_rest=0
+    last_research=0; last_rest=0; last_perp=-1
     while not STOP.is_set():
         t=now_ms();r=rules(db)
         try:
@@ -196,6 +196,11 @@ def background(db):
                         db.set("cpu_reservations",{day:used+actual})
                 with db.tx(): review(db,t,r)
                 notify_reports(db); last_research=t
+            if last_perp != t//HOUR:
+                last_perp = t//HOUR
+                from .perpetual import cycle
+                try: cycle(db,now_ms())
+                except Exception as e: record_error(db,"perp_research",e)
             quota=db.get("archive_quota",{})
             hour=str(t//HOUR);used=quota.get(hour,0)
             if used<r.archive_jobs_per_hour:
