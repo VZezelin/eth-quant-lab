@@ -81,7 +81,7 @@ def test_gap_restarts_feature_window():
 def test_generation_and_bounds():
     x=bars();seed=list(candidates(3,[],x,6));assert len({s.id for s,_,_ in seed})==6
     follow=list(candidates(4,[(s,0.1*i) for i,(s,_,_) in enumerate(seed)],x,6))
-    assert {m for _,m,_ in follow}=={"bayesian","genetic"}
+    assert {m for _,m,_ in follow}=={"bayesian","genetic","family_exploration"}
     assert [s.id for s,_,_ in follow]==[s.id for s,_,_ in candidates(4,[(s,.1*i) for i,(s,_,_) in enumerate(seed)],x,6)]
 
 def test_spot_fills_fee_inventory_tick_latency():
