@@ -138,6 +138,12 @@ def record(db,s,stage,a,b,result,t,group=""):
     db.sql("INSERT INTO experiments VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",(ident,s.id,stage,t,a,b,enc(result)))
 
 def setup(db,t):
+    with db.tx():
+        if not db.get("intraday_search_configured"):
+            settings = db.get("rules", {})
+            if settings.get("trials_per_day", 6) == 6:
+                db.set("rules", {**settings, "trials_per_day": 32})
+            db.set("intraday_search_configured", True)
     if db.get("design_cutoff") is None:
         db.set("design_cutoff",t//DAY*DAY-HOLDOUT)
     for s in BASE:
@@ -150,12 +156,27 @@ def evaluate(db,t,r):
     cutoff=db.get("design_cutoff")
     if cutoff is None:
         return
+    day = t // DAY
+    slot = (t % DAY) // (3 * HOUR)
+    batch = f"g{day}s{slot}"
+    pending = db.get("research_pending_batch")
+    if pending and pending["day"] == day:
+        batch = pending["batch"]
+    if db.get("completed_generation") == batch:
+        return
+    key = "manifest/" + batch
+    saved = db.get(key)
+    if saved is None:
+        used = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",
+                      (day * DAY, (day + 1) * DAY))
+        quota = (slot + 1) * r.trials_per_day // 8
+        count = min(math.ceil(r.trials_per_day / 8), quota - used)
+        if count <= 0:
+            return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
     x=history(db,"1h",a-WARM*HOUR,cutoff)
     if len(x)<(cutoff-a)/HOUR*.97 or int(x.t.max())<cutoff-4*HOUR:
         return
-    day=t//DAY
-    batch=f"g{day}"
     trial_rows=db.rows("SELECT result,version FROM experiments WHERE stage='training' ORDER BY ts DESC LIMIT 80")
     prior=[]
     for row in trial_rows:
@@ -165,16 +186,14 @@ def evaluate(db,t,r):
         if db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(s.id,))==0:
             m,_,_=run(x,s,train_end+EMBARGO,cutoff,r,bench=s.family in ("cash","hold"))
             record(db,s,"benchmark",train_end+EMBARGO,cutoff,compact(m),t)
-    if db.get("completed_generation")==day:
-        return
     train=x[x.t<train_end]
     ml_ok=bool(db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(BASE[2].id,))) and len(prior)>=24
     # Persist the whole candidate list before running any trials, including after restarts.
-    key="generation:"+str(day)
-    saved=db.get(key)
     if saved is None:
-        saved=[(s.payload(),method,parent) for s,method,parent in candidates(day,prior,train,r.trials_per_day,ml_ok,train.imb.notna().mean()>.97)]
-        db.set(key,saved)
+        saved=[(s.payload(),method,parent) for s,method,parent in candidates(stable_seed(batch),prior,train,count,ml_ok,train.imb.notna().mean()>.97)]
+        with db.tx():
+            db.set(key,saved)
+            db.set("research_pending_batch", {"day": day, "batch": batch})
     multiplicity=trial_family_size(db,batch,len(saved))
     for payload,method,parent in saved:
         if time.process_time()-start_cpu>r.research_cpu_seconds: return
@@ -219,17 +238,19 @@ def evaluate(db,t,r):
             record(db,s,"walk_forward",a,cutoff,wf,t,batch)
             record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
     with db.tx():
-        if db.get("completed_generation")==day:return
-        fresh=[x for x in db.rows("SELECT version,result FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",(day*DAY,(day+1)*DAY)) if json.loads(x["result"])["passed"]]
+        if db.get("completed_generation")==batch:return
+        fresh=[x for x in db.rows("SELECT version,result FROM experiments WHERE stage='validation' AND id LIKE ?",(batch+"/%",)) if json.loads(x["result"])["passed"]]
         if fresh:
             members=[f["version"] for f in sorted(fresh,key=lambda z:-json.loads(z["result"])["score"])[:r.max_active]]
             last=db.val("SELECT max(end_t) FROM cohorts")
             from .bookstudy import control_start
             left=control_start(db,cutoff if last is None else max(last,(day+1)*DAY))
             db.sql("INSERT INTO cohorts VALUES (?,?,?,?,0) ON CONFLICT DO NOTHING",(left,left+HOLDOUT,enc(members),t))
-        db.set("completed_generation",day)
+        db.set("completed_generation",batch)
+        db.set("research_pending_batch", None)
         db.event("generation",f"{len(saved)} proposed; {len(fresh)} passed validation")
         db.set("last_research_cpu_s",round(time.process_time()-start_cpu,2))
+    print(f"RESEARCH_WINDOW {batch} proposed={len(saved)} passed={len(fresh)}", flush=True)
 
 
 def open_holdouts(db,t,r):
