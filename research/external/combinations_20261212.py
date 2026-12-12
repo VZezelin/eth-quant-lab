@@ -24,7 +24,7 @@ def history(root, year, months):
             for m in range(1, months + 1)
         ], ignore_index=True)
 
-    spot = read("spot")[[0, 1, 2, 3, 4, 5, 7]].set_axis(["t","o","h","l","c","v","q"], axis=1)
+    spot = read("spot")[[0, 1, 2, 3, 4, 5, 7, 8]].set_axis(["t","o","h","l","c","v","q","n"], axis=1)
     if spot.t.iloc[0] > 10**14:
         spot.t = spot.t // 1000
     prices = read("klines")

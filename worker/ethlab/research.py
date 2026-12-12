@@ -8,6 +8,7 @@ from .config import DAY, MINUTE, START, SEED_CASH
 from .db import enc,now_ms
 from .execution import Account,simulate
 from .market import history
+from .flow import HORIZONS, DEVELOPMENT
 from .strategy import COMBINATIONS, Spec, candidates, context, targets, fit_model
 
 HOUR=60*MINUTE
@@ -16,6 +17,7 @@ EMBARGO=48*HOUR
 HOLDOUT=90*DAY
 ENGINE="spot-close-latency-v2"
 BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
+FLOW_STUDIES = tuple(Spec(name, hours, 96) for name, hours in HORIZONS.items())
 STUDIES = (
     Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0),
     Spec("connors_pullback", 5, 150), Spec("nr7_break", 24, 96),
@@ -111,12 +113,19 @@ def trial_family_size(db, group, planned):
     with db.tx():
         size = db.get(key)
         if size is None:
-            previous = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND id NOT LIKE ?",
-                              (group + "/%",))
+            previous = db.rows("SELECT version FROM experiments WHERE stage='validation' AND id NOT LIKE ?",
+                               (group + "/%",))
+            # Completed development replays count even while waiting for a worker slot.
+            manifest = db.get("manifest/" + group)
+            reserved = 0
+            if manifest is not None:
+                accounted = {row["version"] for row in previous}
+                accounted.update(Spec(**payload).id for payload, _, _ in manifest)
+                reserved = sum(s.id not in accounted for s in STUDIES + FLOW_STUDIES)
             # Conservatively charge every screened parameter draw, including repeats.
             screens = db.rows("SELECT v FROM kv WHERE k LIKE ?", ("screen/bulk-%",))
             screened = sum(json.loads(row["v"])["variants"] for row in screens)
-            size = previous + planned + screened + db.get("outside_trials", 0)
+            size = len(previous) + planned + reserved + screened + db.get("outside_trials", 0)
             db.set(key, size)
     return size
 
@@ -151,7 +160,8 @@ def setup(db,t):
         # Session spot (1), session pair (2), turn of month (2), reclaim (3)
         # and two perpetual directions for each of the eight fixed spot rules.
         # Two cross-market rules each add one spot and two perpetual trials.
-        external_count = 8 + 2 * len(STUDIES) + 6
+        # Reserve both derivatives directions for every additional event.
+        external_count = 8 + 2 * len(STUDIES) + 6 + 2 * len(FLOW_STUDIES)
         if db.get("outside_trials", 0) < external_count:
             db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):
@@ -225,9 +235,15 @@ def evaluate(db,t,r,*,bulk=False):
         if batch.startswith("bulk-"):
             from .screen import screen
             best, summary = screen(train,stable_seed(batch),r,4)
-            studies = [(s.payload(), "registered_v1", None) for s in STUDIES
-                       if not db.val("SELECT count(*) FROM experiments WHERE version=? AND stage='validation'", (s.id,))]
-            ranked = studies + [(s.payload(), "train_screen", None) for s in best]
+            tested = {row["version"] for row in db.rows("SELECT version FROM experiments WHERE stage='validation'")}
+            studies = [(s.payload(), "registered_v1", None) for s in STUDIES if s.id not in tested]
+            ordered = sorted(FLOW_STUDIES, key=lambda s: not DEVELOPMENT.get(s.id, {}).get("positive"))
+            flow = [(s.payload(), "flow_v1", None) for s in ordered if s.id not in tested]
+            # Reserve half of a regular batch for the existing research stream.
+            flow_slots = min(len(flow), count // 2)
+            if count == 1 and not studies:
+                flow_slots = 1
+            ranked = flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
             # Keep the family exploration slot when the screen supplies finalists.
             saved = (ranked + saved[-1:] + saved[:-1])[:count]
         if batch.startswith("combo1-"):
@@ -273,6 +289,10 @@ def evaluate(db,t,r,*,bulk=False):
                 min(neighbors)>0 and (stress["lower_return"] or 0)>0 and stress["drawdown95"]<r.max_drawdown)
         wf=walk_forward(x,s,a,cutoff,r)
         passed=passed and wf["positive_folds"]>=2
+        development = DEVELOPMENT.get(s.id)
+        if s.family in HORIZONS:
+            passed = (passed and development is not None and development["positive"] and
+                      development["stressed"] and development["drawdown"] < r.max_drawdown)
         res={"passed":bool(passed),"selection_protocol":"expanding-purged-v1","folds":folds,"monte_carlo":stress,"adjusted_p":adjusted,"multiplicity":multiplicity,
              "regimes":{k:{"days":len(v),"mean_daily":float(np.mean(v)) if v else None} for k,v in regime_days.items()},
              "neighbor_returns":neighbors,"stress_return":sm["net_return"],"engine":ENGINE,"rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
@@ -282,7 +302,7 @@ def evaluate(db,t,r,*,bulk=False):
             record(db,s,"walk_forward",a,cutoff,wf,t,batch)
             record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
         print("VALIDATION_RESULT", enc({
-            "batch": batch, "version": s.id, "passed": bool(passed),
+            "batch": batch, "version": s.id, "passed": bool(passed), "development": development,
             "net": [round(f["net_return"], 6) for f in folds],
             "closes": sum(f["closes"] for f in folds),
             "worst_dd": max(f["drawdown"] for f in folds),

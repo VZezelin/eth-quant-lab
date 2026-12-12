@@ -213,7 +213,7 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
     assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 30 + 1
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 54 + 20
     db.close()
 
 
@@ -241,3 +241,22 @@ def test_registered_combinations_cannot_use_future_prices_or_cross_gaps():
         pd.testing.assert_series_equal(series.iloc[:1300], causal(bars.iloc[:1300], spec))
         broken = bars.drop(1500)
         pd.testing.assert_series_equal(causal(broken, spec).loc[1501:], causal(bars.loc[1501:], spec))
+
+
+def test_flow_horizon_prefix_and_trade_count():
+    from ethlab.research import FLOW_STUDIES, causal
+    from ethlab.flow import DEVELOPMENT
+    assert set(DEVELOPMENT) == {s.id for s in FLOW_STUDIES}
+    rng = np.random.default_rng(2121)
+    prices = 2000 * np.exp(rng.normal(0, .009, 800).cumsum())
+    bars = pd.DataFrame(dict(t=START+np.arange(len(prices))*HOUR, c=prices, o=prices,
+                             h=prices*1.002, l=prices*.998, v=10., q=10*prices, n=100))
+    for spec in FLOW_STUDIES:
+        signal = causal(bars, spec)
+        assert signal.isin([0., 1.]).all()
+        pd.testing.assert_series_equal(signal.iloc[:403], causal(bars.iloc[:403], spec))
+    bars = bars.assign(o=100., h=101., l=99., c=100., v=10., q=1000.)
+    bars.loc[180, ["c", "h", "n", "q"]] = [103., 104., 40, 1020.]
+    assert list(np.flatnonzero(causal(bars, FLOW_STUDIES[0]))) == list(range(180, 216))
+    assert causal(bars.drop(181), FLOW_STUDIES[0]).loc[182:].sum() == 0
+    assert not causal(bars.assign(n=0), FLOW_STUDIES[0]).any()

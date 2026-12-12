@@ -4,10 +4,11 @@ import json
 from dataclasses import asdict, dataclass, replace
 import numpy as np
 import pandas as pd
+from . import flow
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
 FIXED_STUDIES = ("shock_follow", "absorption", "connors_pullback", "nr7_break",
-                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery")
+                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS)
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
@@ -130,6 +131,8 @@ def targets(x,s):
         strong_close = (x.h > x.l) & (c >= x.l + .75 * (x.h - x.l))
         event = (c < c.shift(12)) & (x.v > k * volume_base) & strong_close
         return event.rolling(f, min_periods=1).max()
+    if s.family in flow.HORIZONS:
+        return flow.event(x, s.family).rolling(f, min_periods=1).max()
     if s.family in FIXED_STUDIES:
         return combination_target(x, s)
     atr,rsi=common(x,f)
