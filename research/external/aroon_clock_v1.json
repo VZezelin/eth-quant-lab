@@ -1,0 +1,38 @@
+{
+  "spot": {
+    "closes": 47,
+    "net_return": -0.06530816468429967,
+    "fees": 314.844779843,
+    "drawdown": 0.06735346108759965
+  },
+  "stress": {
+    "closes": 47,
+    "net_return": -0.09410142988945003,
+    "fees": 465.14092989450006,
+    "drawdown": 0.09518613443419999
+  },
+  "cash": {
+    "closes": 0,
+    "net_return": 0.0,
+    "fees": 0,
+    "drawdown": 0.0
+  },
+  "hold": {
+    "closes": 0,
+    "net_return": 0.5800537302779998,
+    "fees": 9.989982220000002,
+    "drawdown": 0.23546655307149333
+  },
+  "perp_long": {
+    "net_pct": -2.2166,
+    "dd_pct": 2.376,
+    "closed": 47,
+    "funding_usdt": -13.985
+  },
+  "perp_short": {
+    "net_pct": -0.8628,
+    "dd_pct": 2.5373,
+    "closed": 47,
+    "funding_usdt": 14.131
+  }
+}

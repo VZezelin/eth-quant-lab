@@ -166,6 +166,8 @@ def setup(db,t):
         # The four shorter entries failed development. Charge all three
         # directions even though none will enter the validation queue.
         external_count += 3 * len(SHORT_STUDIES)
+        # Frozen Aroon clock screen: one spot and two matched USD-M directions.
+        external_count += 3
         if db.get("outside_trials", 0) < external_count:
             db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):

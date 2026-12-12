@@ -213,7 +213,7 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
     assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 66 + 20
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 69 + 20
     db.close()
 
 
