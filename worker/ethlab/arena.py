@@ -118,10 +118,17 @@ class Arena:
 def review(db,t,r):
     rows=db.rows("SELECT id,role,opened FROM accounts WHERE role IN ('champion','challenger','winding_down') ORDER BY id"+(" FOR UPDATE" if db.pg else ""))
     qualified=[]
+    print("PAPER_REVIEW", t, "accounts", len(rows), "min_days", r.paper_min_days,
+          "min_closes", r.paper_min_closes, "dd_limit", r.degrade_drawdown, flush=True)
     for row in rows:
         m,_=portfolio_metrics(db,row["id"],t-30*DAY,t+1)
         if not m: continue
         if row["role"]=="winding_down": continue
+        print("PAPER_EVIDENCE", enc({
+            "version": row["id"], "opened": row["opened"], "as_of": t,
+            "observed_minutes": m["observed_minutes"], "closes": m["closes"],
+            "net": m["net_return"], "drawdown": m["drawdown"], "sharpe": m["sharpe"],
+        }), flush=True)
         weak=m["drawdown"]>=r.degrade_drawdown or (m["closes"]>=r.paper_min_closes and m["net_return"]<0 and (m["sharpe"] or 0)<-.5)
         if weak:
             # Keep marking and unwind on the next fresh book.

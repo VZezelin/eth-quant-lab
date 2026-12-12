@@ -189,5 +189,15 @@ def cycle(db,t):
             result.update(chosen=chosen,holdout=final)
         db.set(KEY+"/result",result)
         print("PERP_RESEARCH",result,flush=True)
+    retry_key = KEY + "/feed_retry_at"
+    if t < db.get(retry_key, 0):
+        return
     if db.get(KEY+"/live/"+str(t//HOUR)) is None or db.get(KEY+"/accounts") is None:
-        observe(db,t)
+        try:
+            observe(db,t)
+        except requests.HTTPError as error:
+            if error.response is None or error.response.status_code != 451:
+                raise
+            # Keep archive research running while the live source is unavailable.
+            db.set(retry_key, t + DAY)
+            print("PERP_LIVE_UNAVAILABLE", 451, "retry_at", t + DAY, flush=True)

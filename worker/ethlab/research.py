@@ -143,10 +143,10 @@ def record(db,s,stage,a,b,result,t,group=""):
 
 def setup(db,t):
     with db.tx():
-        # Pre-existing external screens: session spot (1), session pair (2),
-        # turn of month (2) and perpetual reclaim (3). Never reset the count.
-        if db.get("outside_trials") is None:
-            db.set("outside_trials", 8)
+        # Session spot (1), session pair (2), turn of month (2), reclaim (3)
+        # and the two registered spot signals mirrored on perpetuals (4).
+        if db.get("outside_trials", 0) < 12:
+            db.set("outside_trials", 12)
         if not db.get("intraday_search_configured"):
             settings = db.get("rules", {})
             if settings.get("trials_per_day", 6) == 6:
