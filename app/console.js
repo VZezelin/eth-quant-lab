@@ -15,6 +15,37 @@ function Box({title,extra,children,wide=false}){return <section className={"box"
 function Tile({title,value,detail}){return <div className="tile"><small>{title}</small><strong>{value}</strong><span>{detail}</span></div>}
 function Metrics({data}){return <dl>{Object.entries(data||{}).map(([k,v])=><div key={k}><dt>{k.replaceAll("_"," ")}</dt><dd>{typeof v==="number"?F(v):v==null?"—":String(v)}</dd></div>)}</dl>}
 function Json({value}){return <pre>{JSON.stringify(value,null,2)}</pre>}
+function Survey({data:x}){
+ const [h,setH]=useState(5);
+ const [query,setQuery]=useState("");
+ if(!x)return <Box title="Signal survey"><div className="empty">Waiting for a new saved survey snapshot.</div></Box>;
+ const percent=n=>n==null?"—":(100*n).toFixed(3)+"%";
+ const rows=x.rows.filter(r=>r[1]===h);
+ const control=rows.find(r=>r[0]==="time_control");
+ const hits=new Map(x.signals);
+ const labels=new Map(rows.map(r=>[r[0],r]));
+ const keys=["time_control",...hits.keys()].filter(k=>k==="time_control"||k.replaceAll("_"," ").includes(query.toLowerCase()));
+ const results=keys.map(k=>{
+   const r=labels.get(k);
+   const lead=k!=="time_control"&&r&&control?percent(r[3]-control[3]):"—";
+   return [k.replaceAll("_"," "),k==="time_control"?"—":F(hits.get(k)),F(r?.[2]||0),percent(r?.[3]),lead,percent(r?.[4]),percent(r?.[5]),percent(r?.[6]),r?.[7]||"waiting"];
+ });
+ return <>
+  <Box title="Signal survey · ETH/USDT" extra={stamp(x.asof)}>
+   <div className="tiles">
+    <Tile title="Rules scanned" value={x.tested+" / "+x.variants} detail={x.patterns+" patterns · "+x.windows.join(" / ")+" min"}/>
+    <Tile title="Rules triggered" value={x.triggered} detail={x.signal_minutes+" distinct signal minutes"}/>
+    <Tile title="Under observation" value={x.tracking} detail="Rules awaiting future quotes"/>
+    <Tile title="Completed outcomes" value={F(x.settled)} detail={x.skipped+" batches discarded"}/>
+   </div>
+   <p className="notice">Signal outcomes are hypothetical spot returns. Multiple rules can fire together. The time control samples the same horizon without a signal. Cost stress doubles assumed fees and slippage. No portfolio orders are placed.</p>
+   <div className="filters"><label>Outcome after <select aria-label="Survey horizon" value={h} onChange={e=>setH(Number(e.target.value))}>{x.horizons.map(n=><option key={n} value={n}>{n} min</option>)}</select></label>
+   <input placeholder="Filter triggered rules" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+   <Grid heads={["Rule / lookback","Signal minutes","Samples","Mean net","vs control","Cost stress","Positive","Worst","State"]} rows={results}/>
+   <details><summary>Market conditions · {x.minutes} observed minutes</summary><Metrics data={x.regimes}/></details>
+  </Box>
+ </>;
+}
 function Forward({data:x}){
  if(!x)return <Box title="Forward sandbox"><div className="empty">Waiting for the first saved sandbox snapshot. Railway publishes a checkpoint every 30 minutes.</div></Box>;
  const active=x.active||[],done=x.archive||[],recent=x.recent||[];
@@ -60,7 +91,7 @@ export default function Console({initial}){
  <main className="workspace"><header className="top"><button className="menubtn" onClick={()=>setOpen(!open)}>☰</button><span>Workspace <em>/</em> <b>{view}</b></span><span className="tag">Paper only</span><form action="/api/session" method="post"><input type="hidden" name="action" value="logout"/><button className="logout">Sign out</button></form></header>
  <article><div className="pagehead"><div><span className="eyebrow">BINANCE SPOT <em>/</em> ETH–USDT</span><h1>{view}</h1></div><time>{dateEnd}</time></div>
  {!live&&<div className="notice"><i/>{d.asof?"Saved cloud observations from "+stamp(d.asof)+".":"Waiting for the first worker snapshot."}</div>}
- {view==="Forward Sandbox"&&<Forward data={d.forward}/>}
+ {view==="Forward Sandbox"&&<><Forward data={d.forward}/><Survey data={d.survey}/></>}
  {view==="Overview"&&<><div className="tiles"><Tile title="Hypotheses tested" value={F(cs.tested)} detail="Completed validation"/><Tile title="Active strategies" value={F(cs.active)} detail={F(cs.references)+" reference portfolios"}/><Tile title="Rejected" value={F(cs.rejected)} detail="Validation gate"/><Tile title="Virtual fills" value={F(cs.fills)} detail="Persisted executions"/></div>
  <div className="panels"><Box title="ETH/USDT" extra={market?"Live market":"Recorded market"} wide><Chart series={marketSeries}/></Box><Box title="Research status"><dl><div><dt>Worker</dt><dd>{status}</dd></div><div><dt>Champion</dt><dd>{a.find(x=>x.role==="champion")?.id||"Unassigned"}</dd></div><div><dt>Last heartbeat</dt><dd>{time(d.heartbeat?.t)} UTC</dd></div><div><dt>Spend this month</dt><dd>{d.budget?.actual?("$"+F(d.budget.actual.usd)):"Unavailable"}</dd></div><div><dt>Monthly budget</dt><dd>$30</dd></div></dl></Box></div>{d.forward&&<div className="notice"><button className="link" onClick={()=>go("Forward Sandbox")}>Forward Sandbox · {d.forward.active.length} trials</button> · Separate from qualified strategies · {stamp(d.forward.book)}</div>}<Box title="Paper portfolios" extra="10,000 USDT initial balance each">{portfolio()}</Box></>}
  {view==="Live Market"&&<><div className="tiles"><Tile title="Bid · USDT" value={F(book.bid)} detail={time(book.t)+" UTC"}/><Tile title="Ask · USDT" value={F(book.ask)} detail="Best observed ask"/><Tile title="Spread · USDT" value={F(book.ask?book.ask-book.bid:null)} detail="Top of book"/><Tile title="Source" value={market?"Live":"Recorded"} detail="Binance Spot"/></div><Box title="Closed candles" extra={<><select aria-label="Candle interval" value={interval} onChange={e=>setIntervalChoice(e.target.value)}>{["1m","5m","15m","30m","1h","4h","1d"].map(v=><option key={v}>{v}</option>)}</select> <select aria-label="Candle count" value={tf} onChange={e=>setTf(+e.target.value)}><option value="24">24 bars</option><option value="72">72 bars</option><option value="168">168 bars</option></select></>}><Chart series={[{name:"ETH/USDT · "+interval,points:marketFrame.map(x=>[x.t,x.c])}]}/></Box><Box title="Order book"><Grid heads={["Bid price","Bid · ETH","Ask price","Ask · ETH"]} rows={(d.depth?.[0]||[]).map((b,i)=>[F(b[0]),F(b[1]),F(d.depth[1]?.[i]?.[0]),F(d.depth[1]?.[i]?.[1])])}/></Box></>}

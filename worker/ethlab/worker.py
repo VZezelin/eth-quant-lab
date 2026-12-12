@@ -269,7 +269,14 @@ def forward_sandbox(db):
     # Dedicated connection and failure boundary. The market reader never waits on this loop.
     from .forward import poll
     while not STOP.is_set():
-        poll(db,rules(db),BOOT)
+        cfg=rules(db)
+        result=poll(db,cfg,BOOT)
+        if result:
+            try:
+                from .coverage import poll as survey
+                survey(db,result["book"],cfg,BOOT)
+            except Exception as exc:
+                log.warning("Survey skipped: %s",type(exc).__name__)
         STOP.wait(4)
 
 def publish_checkpoint(db):
