@@ -1,8 +1,8 @@
 "use client";
 import {useEffect,useState} from "react";
 import Chart from "./chart";
-const groups=[["Workspace","Overview","Live Market","Strategy Leaderboard"],["Research","Strategy Factory","Backtesting","Paper Trading","Live Trades","Evolution History"],["Operations","Risk Management","Infrastructure Health","Reports","Settings"]];
-const icons=["◫","⌁","≡","✧","⌗","◈","⇄","↻","◇","⌘","▤","⚙"];
+const groups=[["Workspace","Overview","Live Market","Strategy Leaderboard"],["Research","Forward Sandbox","Strategy Factory","Backtesting","Paper Trading","Live Trades","Evolution History"],["Operations","Risk Management","Infrastructure Health","Reports","Settings"]];
+const icons=["◫","⌁","≡","◌","✧","⌗","◈","⇄","↻","◇","⌘","▤","⚙"];
 const F=n=>n===undefined||n===null?"—":Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
 const pct=n=>n==null?"—":F(n*100)+"%";
 const stamp=t=>t?new Date(t).toISOString().slice(0,19).replace("T"," ")+" UTC":"—";
@@ -15,6 +15,27 @@ function Box({title,extra,children,wide=false}){return <section className={"box"
 function Tile({title,value,detail}){return <div className="tile"><small>{title}</small><strong>{value}</strong><span>{detail}</span></div>}
 function Metrics({data}){return <dl>{Object.entries(data||{}).map(([k,v])=><div key={k}><dt>{k.replaceAll("_"," ")}</dt><dd>{typeof v==="number"?F(v):v==null?"—":String(v)}</dd></div>)}</dl>}
 function Json({value}){return <pre>{JSON.stringify(value,null,2)}</pre>}
+function Forward({data:x}){
+ if(!x)return <Box title="Forward sandbox"><div className="empty">Waiting for a fresh observation from the paper worker.</div></Box>;
+ const active=x.active||[],done=x.archive||[],recent=x.recent||[];
+ const perf=rows=>rows.map(a=>[a.family.replaceAll("_"," "),a.gate.replaceAll("_"," "),a.stop||a.phase,
+   stamp(a.start),F(a.coverage/3600000),F(a.triggers),F(a.fills),F(a.closes),pct(a.net),pct(a.hold),pct(a.stress),pct(a.dd),F(a.fees)]);
+ const heads=["Entry","Confirmation","Phase","Start","Hours","Signals","Fills","Closed","Net","ETH mix","Cost stress","Max DD","Fees · USDT"];
+ return <>
+  <div className="tiles"><Tile title="Forward trials" value={active.length} detail={x.registered+" unique rules drawn"}/>
+   <Tile title="Book samples" value={F(x.observed)} detail={stamp(x.book)}/>
+   <Tile title="Valid sequence" value={x.warm+" / 16"} detail={x.breaks+" breaks since launch"}/>
+   <Tile title="Completed phases" value={x.completed} detail="No automatic promotion"/></div>
+  <Box title="Prospective ETH/USDT · virtual only" extra="10,000 USDT per trial">
+   <p className="notice">Net includes fees and open positions marked at bid. ETH mix holds each trial’s initial allocation in ETH with the rest in USDT. Cash earns 0%. Cost stress subtracts estimated execution costs a second time.</p>
+   <Grid heads={heads} rows={perf(active)} empty="No active trials. See completed phases below."/>
+  </Box>
+  <Box title="Recent sandbox fills" extra="Separate from the paper leaderboard">
+   <Grid heads={["Signal UTC","Fill UTC","Rule","Phase","Side","Price","ETH","Fee · USDT","Closed P&L"]} rows={[...recent].reverse().map(f=>[stamp(f.signal_t),stamp(f.t),f.id,f.phase,f.side,F(f.price),f.qty,F(f.fee),F(f.pnl)])} empty="No forward executions recorded yet."/>
+  </Box>
+  <Box title="Completed phases" extra="Latest 16"><Grid heads={heads} rows={perf([...done].reverse())} empty="No phases have ended yet."/></Box>
+ </>;
+}
 export default function Console({initial}){
  const [d,setD]=useState(initial),[view,setView]=useState("Overview"),[sel,select]=useState(null),[q,search]=useState(""),[tf,setTf]=useState(168),[interval,setIntervalChoice]=useState("1h"),[open,setOpen]=useState(false),[msg,message]=useState(""),[role,setRole]=useState("all"),[risk,setRisk]=useState(""),[field,setField]=useState("max_position");
  const [clock,setClock]=useState(Date.now()),[busy,setBusy]=useState(false);
@@ -36,11 +57,12 @@ export default function Console({initial}){
  <main className="workspace"><header className="top"><button className="menubtn" onClick={()=>setOpen(!open)}>☰</button><span>Workspace <em>/</em> <b>{view}</b></span><span className="tag">Paper only</span><form action="/api/session" method="post"><input type="hidden" name="action" value="logout"/><button className="logout">Sign out</button></form></header>
  <article><div className="pagehead"><div><span className="eyebrow">BINANCE SPOT <em>/</em> ETH–USDT</span><h1>{view}</h1></div><time>{dateEnd}</time></div>
  {!live&&<div className="notice"><i/>{d.asof?"Saved cloud observations from "+stamp(d.asof)+".":"Waiting for the first worker snapshot."}</div>}
+ {view==="Forward Sandbox"&&<Forward data={d.forward}/>}
  {view==="Overview"&&<><div className="tiles"><Tile title="Hypotheses tested" value={F(cs.tested)} detail="Completed validation"/><Tile title="Active strategies" value={F(cs.active)} detail={F(cs.references)+" reference portfolios"}/><Tile title="Rejected" value={F(cs.rejected)} detail="Validation gate"/><Tile title="Virtual fills" value={F(cs.fills)} detail="Persisted executions"/></div>
- <div className="panels"><Box title="ETH/USDT" extra={market?"Live market":"Recorded market"} wide><Chart series={marketSeries}/></Box><Box title="Research status"><dl><div><dt>Worker</dt><dd>{status}</dd></div><div><dt>Champion</dt><dd>{a.find(x=>x.role==="champion")?.id||"Unassigned"}</dd></div><div><dt>Last heartbeat</dt><dd>{time(d.heartbeat?.t)} UTC</dd></div><div><dt>Spend this month</dt><dd>{d.budget?.actual?("$"+F(d.budget.actual.usd)):"Unavailable"}</dd></div><div><dt>Monthly budget</dt><dd>$30</dd></div></dl></Box></div><Box title="Paper portfolios" extra="10,000 USDT initial balance each">{portfolio()}</Box></>}
+ <div className="panels"><Box title="ETH/USDT" extra={market?"Live market":"Recorded market"} wide><Chart series={marketSeries}/></Box><Box title="Research status"><dl><div><dt>Worker</dt><dd>{status}</dd></div><div><dt>Champion</dt><dd>{a.find(x=>x.role==="champion")?.id||"Unassigned"}</dd></div><div><dt>Last heartbeat</dt><dd>{time(d.heartbeat?.t)} UTC</dd></div><div><dt>Spend this month</dt><dd>{d.budget?.actual?("$"+F(d.budget.actual.usd)):"Unavailable"}</dd></div><div><dt>Monthly budget</dt><dd>$30</dd></div></dl></Box></div>{d.forward&&<div className="notice"><button className="link" onClick={()=>go("Forward Sandbox")}>Forward Sandbox · {d.forward.active.length} trials</button> · Separate from qualified strategies · {stamp(d.forward.book)}</div>}<Box title="Paper portfolios" extra="10,000 USDT initial balance each">{portfolio()}</Box></>}
  {view==="Live Market"&&<><div className="tiles"><Tile title="Bid · USDT" value={F(book.bid)} detail={time(book.t)+" UTC"}/><Tile title="Ask · USDT" value={F(book.ask)} detail="Best observed ask"/><Tile title="Spread · USDT" value={F(book.ask?book.ask-book.bid:null)} detail="Top of book"/><Tile title="Source" value={market?"Live":"Recorded"} detail="Binance Spot"/></div><Box title="Closed candles" extra={<><select aria-label="Candle interval" value={interval} onChange={e=>setIntervalChoice(e.target.value)}>{["1m","5m","15m","30m","1h","4h","1d"].map(v=><option key={v}>{v}</option>)}</select> <select aria-label="Candle count" value={tf} onChange={e=>setTf(+e.target.value)}><option value="24">24 bars</option><option value="72">72 bars</option><option value="168">168 bars</option></select></>}><Chart series={[{name:"ETH/USDT · "+interval,points:marketFrame.map(x=>[x.t,x.c])}]}/></Box><Box title="Order book"><Grid heads={["Bid price","Bid · ETH","Ask price","Ask · ETH"]} rows={(d.depth?.[0]||[]).map((b,i)=>[F(b[0]),F(b[1]),F(d.depth[1]?.[i]?.[0]),F(d.depth[1]?.[i]?.[1])])}/></Box></>}
  {["Strategy Leaderboard","Paper Trading"].includes(view)&&<><div className="filters"><input placeholder="Find strategy" value={q} onChange={e=>search(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value)}>{["all","reference","challenger","champion","winding_down","retired"].map(v=><option key={v}>{v}</option>)}</select></div><Box title="Comparative equity" extra="USDT"><Chart series={accounts.map(x=>({name:x.id,points:x.curve}))}/></Box><Box title="Portfolios">{portfolio()}</Box></>}
- {["Strategy Factory","Backtesting"].includes(view)&&<><div className="filters"><input placeholder="Filter by version or stage" value={q} onChange={e=>search(e.target.value)}/></div><Box title={view==="Backtesting"?"Historical evaluations":"Hypothesis register"}>{expGrid(ex.filter(x=>(x.version+" "+x.stage).includes(q)))}</Box><Box title="Independent control windows"><Grid heads={["From","Until","Frozen","Consumed"]} rows={(d.holdouts||[]).map(x=>[stamp(x.start_t),stamp(x.end_t),stamp(x.sealed),x.used?"Yes":"Pending"])} empty="No cohort has qualified for an independent control window"/></Box></>}
+ {["Forward Sandbox","Strategy Factory","Backtesting"].includes(view)&&<><div className="filters"><input placeholder="Filter by version or stage" value={q} onChange={e=>search(e.target.value)}/></div><Box title={view==="Backtesting"?"Historical evaluations":"Hypothesis register"}>{expGrid(ex.filter(x=>(x.version+" "+x.stage).includes(q)))}</Box><Box title="Independent control windows"><Grid heads={["From","Until","Frozen","Consumed"]} rows={(d.holdouts||[]).map(x=>[stamp(x.start_t),stamp(x.end_t),stamp(x.sealed),x.used?"Yes":"Pending"])} empty="No cohort has qualified for an independent control window"/></Box></>}
  {view==="Live Trades"&&<><Box title="Virtual executions"><Grid heads={["Time UTC","Version","Side","Price","ETH","Fee · USDT","Reason"]} rows={(d.trades||[]).map(x=>[stamp(x.t),x.version,x.side,F(x.price),x.qty,F(x.fee),x.reason])}/></Box><Box title="Decision log"><Grid heads={["Time UTC","Version","Target","Status","Reason"]} rows={(d.signals||[]).map(x=>[time(x.t),x.version,pct(x.target),x.status,x.reason])}/></Box></>}
  {view==="Evolution History"&&<Box title="Research events">{events(ev.filter(x=>["generation","champion","admission","disqualification","startup"].includes(x.kind)))}</Box>}
  {view==="Risk Management"&&<><Box title="Portfolio safeguards"><Metrics data={{position_cap:pct(d.rules?.max_position),daily_loss_limit:pct(d.rules?.daily_loss),drawdown_limit:pct(d.rules?.max_drawdown),maximum_quote_age_seconds:d.rules?.max_age_s,kill_switch:d.kill?"Paused":"Armed"}}/></Box><Box title="Emergency control"><p>Pausing cancels pending paper orders on the next fresh book.</p><button disabled={!canControl} className="action" onClick={()=>control({kill:!d.kill})}>{d.kill?"Resume paper execution":"Pause paper execution"}</button></Box></>}

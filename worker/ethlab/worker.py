@@ -265,6 +265,13 @@ def service(fn,url):
             log.warning("Restarting %s after %s",fn.__name__,type(exc).__name__)
             STOP.wait(4)
 
+def forward_sandbox(db):
+    # Dedicated connection and failure boundary. The market reader never waits on this loop.
+    from .forward import poll
+    while not STOP.is_set():
+        poll(db,rules(db),BOOT)
+        STOP.wait(4)
+
 def publish_checkpoint(db):
     token = os.environ["LAB_SNAPSHOT_TOKEN"]
     while not STOP.is_set():
@@ -305,7 +312,7 @@ def main():
         start_diagnostics(db,now_ms())
         db.event("startup","Worker acquired leadership")
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
-        threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background)]
+        threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background,forward_sandbox)]
         if os.getenv("LAB_SNAPSHOT_TOKEN"):
             threads.append(threading.Thread(target=service,args=(publish_checkpoint,url),daemon=True,name="dashboard"))
         for th in threads:th.start()

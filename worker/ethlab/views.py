@@ -16,7 +16,7 @@ def snapshot(db,t=None):
         accounts.append({**row,"spec":json.loads(row["spec"]),"cash":state["cash"],"eth":state["qty"],"halted":state["halted"],"metrics":m,"curve":curve})
     vals=db.rows("SELECT result FROM experiments WHERE stage='validation'")
     cfg={**Rules().json(),**db.get("rules",{}),**db.get("filters",{})}
-    return {"schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),
+    return {"schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),
             "book":db.get("last_book"),"market_ready":db.get("market_ready",False),
             "bars":db.rows("SELECT t,o,h,l,c,v FROM (SELECT * FROM candles WHERE tf='1h' ORDER BY t DESC LIMIT 168) AS bars ORDER BY t"),
             "frames":{tf:db.rows("SELECT t,c FROM (SELECT t,c FROM candles WHERE tf=? ORDER BY t DESC LIMIT 168) AS series ORDER BY t",(tf,)) for tf in FRAMES},

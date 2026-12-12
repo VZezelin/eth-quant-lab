@@ -1,0 +1,14 @@
+# Forward Sandbox v1
+
+The continuous ETH/USDT paper worker runs an isolated observer on its own database connection.
+It consumes only new Level 5 books seen since boot and time-bounded spot prints. Closed hourly prices supply the existing volatility limit only.
+No API key, real orders, order routing or strategy promotion is available in this module.
+
+- Unpredictable stored seed. Up to eight simultaneous families. Each family pairs one microstructure trigger with a confirmation. Three redundant pairs are excluded, leaving 69 possible rules. At most eight new pairs per UTC day, bounded by the configured daily trial count and active slot limit. This sandbox budget is separate from the historical engine.
+- Four successive blocks of four live books (roughly three minutes total). A missing sequence, feed pause, changed execution settings or restart invalidates unfilled orders and requires fresh features. Existing holdings remain on the ledger. Quotes arriving before the signal plus latency cannot fill. Orders use the same account and spot fill code as the main lab, one entry attempt, repeated exit attempts for partial sales.
+- Each independent portfolio starts with 10,000 simulated USDT. Target at most 10% ETH. Stop at a 0.6% position loss, take gain at 1.3%, trail after 0.4%, exit after 90 minutes, cooldown 15 minutes. These are observed thresholds. Price gaps and illiquidity can cause overshoot.
+- The account drawdown cutoff is the tighter of 1.5% and configured limits. Exit on no triggers in 48 observed hours, or at least 12 closed positions plus at least one observed day with net return at or below −0.2%. Never redraw a retired pair. Quarantine a family after two losing phases. If exhausted, wait for new mechanisms.
+- Net values use actual simulated commissions, latency, spread and slippage, with open positions valued at bid. Cost stress deducts the fee and observed distance of fills from mid again without changing quantity. The comparator is a static ETH/cash mix at the trial's starting cap, measured mid-to-mid from registration, without fees. Cash returns zero.
+- First review after at least 30 observed days and 20 closed trades or stricter configured thresholds. Timeout after seven extra calendar days. Require positive stress return and net outperformance of both baselines. A qualifying rule starts one fresh confirmation phase with reset equity. Only a second success can flag manual review. No profitability or statistical significance claim follows from selection across many rules.
+
+PostgreSQL kv keys under forward/v1 hold the trial registry, recent window, dashboard projection and immutable-by-convention execution records. No sandbox entries enter accounts, fills, reports or validation counts. Use the private Forward Sandbox tab, FORWARD_STATUS and FORWARD_FILL. The view may lag the stream by the checkpoint interval. Stopping the service or using the configured kill switch stops sandbox execution.
