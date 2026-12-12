@@ -29,6 +29,11 @@ def history(root, year, months):
         spot.t = spot.t // 1000
     prices = read("klines")
     marks = read("markPriceKlines")
+    daily = root / "markPriceKlines-2026-06-29.zip"
+    if year == 2026 and months >= 6 and daily.exists():
+        missing_day = pd.read_csv(daily)
+        if not missing_day.open_time.isin(marks.open_time).any():
+            marks = pd.concat([marks, missing_day]).sort_values("open_time").reset_index(drop=True)
     rates = read("fundingRate")
     start = pd.Timestamp(year=year, month=1, day=1, tz='UTC')
     end = start + pd.DateOffset(months=months)

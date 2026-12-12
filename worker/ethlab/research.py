@@ -150,7 +150,8 @@ def setup(db,t):
     with db.tx():
         # Session spot (1), session pair (2), turn of month (2), reclaim (3)
         # and two perpetual directions for each of the eight fixed spot rules.
-        external_count = 8 + 2 * len(STUDIES)
+        # Two cross-market rules each add one spot and two perpetual trials.
+        external_count = 8 + 2 * len(STUDIES) + 6
         if db.get("outside_trials", 0) < external_count:
             db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):
