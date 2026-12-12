@@ -1,0 +1,9 @@
+# Registered development screen, 12 December 2026
+
+Source consulted 2026-12-12: StockCharts ChartSchool, Aroon Oscillator (https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/aroon-oscillator). Adapt its strong trend concept to completed ETHUSDT spot UTC hours. NR7 from Crabel duplicates nr7_break and receives no trial. Aroon uses relative elapsed times since both extremes, distinct from price crossing a channel, EMA, RSI and the registered flow conditions.
+
+Use exactly the current and previous 25 complete candles. Select most recent ties. Oscillator equals 4 times (age of lowest low minus age of highest high). At close, a crossing from at most +50 to above +50 triggers a 12-hour target, extended on repeat. Require two valid oscillator observations. No variants or fitting. One spot long and two isolated USD-M portfolios using identical spot signals and holding times, one long and one short. Three external attempts in aggregate. No borrowed spot.
+
+First development gate is Jan–Mar 2024, flat start, standard spot engine and standard matched perpetual development simulator (two-index shift, 10% cap, signed exchange funding at hourly opening mark, official hourly inputs, existing latency and fees). No real orders. Check ETH, USDT, positive net, spot stress (1.5x commissions, 2x spread/slippage), project drawdown, at least 12 closes per full quarter for perpetual. Stop failed sides here. Any surviving side still needs all standard periods, risk, combined multiplicity, independent control and fresh paper evidence. No access to control for this screen.
+
+Original research backlog (zero tests): temporal asymmetry of ETH trade arrivals after a long inter-trade gap. Requires timestamped trade coverage and explicit gap/outage discrimination, plus comparison with existing pace and liquidity-return features before registration. No thresholds selected or returns inspected.
