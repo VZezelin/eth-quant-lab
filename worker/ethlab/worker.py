@@ -277,12 +277,21 @@ def forward_sandbox(db):
                 survey(db,result["book"],cfg,BOOT)
             except Exception as exc:
                 log.warning("Survey skipped: %s",type(exc).__name__)
+            try:
+                from .shorts import poll as synthetic_short
+                synthetic_short(db,result["book"],cfg,BOOT)
+            except Exception as exc:
+                log.warning("Short survey skipped: %s",type(exc).__name__)
         STOP.wait(4)
 
 def publish_checkpoint(db):
     token = os.environ["LAB_SNAPSHOT_TOKEN"]
     while not STOP.is_set():
         snap = db.get("snapshot", {})
+        # Give the first paper observation time to reach the owner snapshot.
+        if now_ms()-BOOT<65000 and (snap.get("shorts") or {}).get("asof",0)<BOOT:
+            STOP.wait(5)
+            continue
         if snap.get("heartbeat", {}).get("boot") != BOOT or now_ms()-snap.get("asof",0)>90000:
             STOP.wait(5)
             continue

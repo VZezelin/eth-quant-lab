@@ -20,8 +20,21 @@ CONTROL = SIZE
 TOLERANCE = 30_000
 
 
-def indicators(bars, q, previous):
+SHORT_PATTERNS = (
+    "range_breakdown", "failed_high", "squeeze_drop", "ceiling_retest",
+    "rally_failure", "lower_ceiling", "upper_rejection", "inside_drop",
+    "vwap_loss", "high_volume_ceiling", "dry_bounce", "buyer_fatigue",
+    "downside_efficiency", "distribution", "selling_burst", "large_seller",
+    "small_sale_drift", "turnover_reversal", "ask_defense", "bid_clearance",
+    "spread_fade", "bid_absorption", "step_decline", "quiet_downtrend",
+)
+
+
+def indicators(bars, q, previous, side=1):
     """Use a closed minute against a strictly earlier window plus an observed book."""
+    if side == -1:
+        # Reflect price geometry only. Real volumes, turnover and trade counts stay positive.
+        bars = [dict(b,o=-b["o"],c=-b["c"],h=-b["l"],l=-b["h"]) for b in bars]
     x, prior = bars[-1], bars[:-1]
     half = len(prior)//2
     old, new = prior[:half], prior[half:]
@@ -35,7 +48,7 @@ def indicators(bars, q, previous):
     last = prior[-1]["c"]
     mid = (high+low)/2
     span = max(high-low, 1e-9)
-    vwap = sum(z["q"] for z in prior)/max(1e-12,sum(z["v"] for z in prior))
+    vwap = side*sum(z["q"] for z in prior)/max(1e-12,sum(z["v"] for z in prior))
     size = sum(z["q"] for z in prior)/max(1,sum(z["n"] for z in prior))
     ticket = x["q"]/max(1,x["n"])
     n, v = mean(prior,"n"),mean(prior,"q")
@@ -88,7 +101,7 @@ def classify(bars):
     return "up" if move>0 else "down"
 
 
-def scan(bars, q, prev):
+def scan(bars, q, prev, side=1):
     chosen, widths = [], []
     for j, w in enumerate(WINDOWS):
         if len(bars)<w+1:
@@ -97,7 +110,7 @@ def scan(bars, q, prev):
         if any(b["t"]-a["t"]!=MINUTE for a,b in zip(sample,sample[1:])):
             continue
         widths.append(w)
-        chosen.extend(j*len(PATTERNS)+i for i,v in enumerate(indicators(sample,q,prev)) if v)
+        chosen.extend(j*len(PATTERNS)+i for i,v in enumerate(indicators(sample,q,prev,side)) if v)
     return widths, chosen
 
 
@@ -107,8 +120,10 @@ def empty(t):
                 next_log=0, settled=0, recent=[])
 
 
-def quote_info(q):
+def quote_info(q,side=1):
     b,a = (sum(v[1] for v in levels) for levels in json.loads(q["levels"]))
+    if side==-1:
+        a,b=b,a
     return dict(asks=a,share=b/max(a+b,1e-12),width=q["ask"]-q["bid"])
 
 
@@ -121,14 +136,16 @@ def reference(q, side, r, stress=False):
     return gross*(1+side*factor*r.taker_bps/10000)
 
 
-def name(i):
-    return "time_control" if i==CONTROL else f"{PATTERNS[i%len(PATTERNS)]}/{WINDOWS[i//len(PATTERNS)]}m"
+def name(i,side=1):
+    patterns = SHORT_PATTERNS if side==-1 else PATTERNS
+    return "time_control" if i==CONTROL else f"{patterns[i%len(PATTERNS)]}/{WINDOWS[i//len(PATTERNS)]}m"
 
 
 def record(s, batch, q, r):
     horizon = batch["h"]
-    net = reference(q,-1,r)/batch["price"]-1
-    stress = reference(q,-1,r,True)/batch["stress"]-1
+    side = s.get("side",1)
+    net = side*(reference(q,-side,r)/batch["price"]-1)
+    stress = side*(reference(q,-side,r,True)/batch["stress"]-1)
     for i in batch["ids"]:
         k = str(i*len(EXITS)+EXITS.index(horizon))
         # Distinct observation counts. Positive short runs never promote an account.
@@ -153,6 +170,7 @@ def record(s, batch, q, r):
 
 def process(s,q,t,r,bars,boot):
     """Resolve old events before registering signals. Only post-decision quotes can enter."""
+    side = s.get("side",1)
     stamp = q["t"]
     if stamp<=s["last"] or not 0<=t-stamp<=r.max_age_s*1000:
         return False
@@ -182,7 +200,7 @@ def process(s,q,t,r,bars,boot):
         if stamp-p["time"]<=r.latency_ms+TOLERANCE:
             for h,ids in p["groups"]:
                 s["due"].append(dict(t=stamp,h=h,ids=ids,regime=p["regime"],
-                                     price=reference(q,1,r),stress=reference(q,1,r,True)))
+                                     price=reference(q,side,r),stress=reference(q,side,r,True)))
         else:
             s["skipped"] += 1
         s["pending"] = None
@@ -191,13 +209,14 @@ def process(s,q,t,r,bars,boot):
     end = bars[-1]["t"]+MINUTE
     if end<=s["decision"] or not 0<=stamp-end<MINUTE:
         return True
-    info = quote_info(q)
+    info = quote_info(q,side)
     prev = s["prev"] if end-s["decision"]==MINUTE else None
-    widths,chosen = scan(bars,info,prev)
+    widths,chosen = scan(bars,info,prev,side)
     if not widths:
         return True
     regime = classify(bars[-widths[-1]-1:])
     s.update(prev=info,decision=end,windows=widths,regime=regime)
+    s["chosen"] = chosen
     s["scanned"] += 1
     s["regimes"][regime] = s["regimes"].get(regime,0)+1
     s["distinct"] += int(bool(chosen))
@@ -216,11 +235,12 @@ def process(s,q,t,r,bars,boot):
 
 
 def report(s):
+    side = s.get("side",1)
     active = {i for b in s["due"] for i in b["ids"] if i!=CONTROL}
     rows = []
     for k,v in s["rows"].items():
         i,j = divmod(int(k),len(EXITS))
-        rows.append([name(i),EXITS[j],v["n"],v["total"]/v["n"],v["stress"]/v["n"],
+        rows.append([name(i,side),EXITS[j],v["n"],v["total"]/v["n"],v["stress"]/v["n"],
                      v["wins"]/v["n"],v["worst"],v["state"]])
     rows.sort(key=lambda v:(v[0]!="time_control",-v[2],v[0],v[1]))
     return dict(start=s["start"],asof=s["last"],minutes=s["scanned"],regimes=s["regimes"],
@@ -228,7 +248,7 @@ def report(s):
                 tested=len(s["windows"])*len(PATTERNS),horizons=list(EXITS),skipped=s["skipped"],
                 triggered=sum(n>0 for n in s["counts"]),signal_minutes=s["distinct"],
                 tracking=len(active),settled=s["settled"],rows=rows,
-                signals=[[name(i),n] for i,n in enumerate(s["counts"]) if n])
+                signals=[[name(i,side),n] for i,n in enumerate(s["counts"]) if n])
 
 
 def poll(db,book,r,boot,clock=now_ms):
