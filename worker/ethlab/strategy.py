@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
-FIXED_STUDIES = ("shock_follow", "absorption")
+FIXED_STUDIES = ("shock_follow", "absorption", "connors_pullback", "nr7_break",
+                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery")
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
@@ -69,6 +70,49 @@ def fit_model(x,n,s):
         w-=.5*(X.T@(p-y)/len(y)+.01*w)
     return tuple(float(round(a,7)) for a in w)
 
+def combination_target(x, s):
+    """Registered hourly adaptations in research/external/combinations-20261212.md."""
+    close = x.c
+    exit_length, window = s.fast, s.slow
+    if s.family == "connors_pullback":
+        _, fast_rsi = common(x, 2)
+        entry = (close > close.rolling(window).mean()) & (fast_rsi < 5)
+        exit_signal = close > close.rolling(exit_length).mean()
+        active = entry.astype(float).where(entry | exit_signal)
+        active[exit_signal] = 0.
+        return active.ffill(limit=23).fillna(0.)
+    if s.family == "nr7_break":
+        width = x.h - x.l
+        narrow = width == width.rolling(7).min()
+        event = narrow.shift(1, fill_value=False) & (close > x.h.shift()) & (close > close.rolling(window).mean())
+    elif s.family == "moving_restart":
+        def ema(series, span):
+            return series.ewm(span=span, adjust=False, min_periods=span).mean()
+        low = x.l.rolling(14).min()
+        spread = x.h.rolling(14).max() - low
+        oscillator = (close-low) / spread.replace(0, np.nan)
+        trend = ema(close, 20) > ema(close, window)
+        macd = ema(close, 12) - ema(close, 26)
+        hist = macd - ema(macd, 9)
+        event = trend & (oscillator.shift().rolling(6).min() < .2) & (hist.shift() <= 0) & (hist > 0)
+    elif s.family == "quiet_channel":
+        returns = close.pct_change(fill_method=None).shift()
+        quiet = returns.rolling(24).std() < returns.rolling(window).std()
+        entry = quiet & (close > x.h.shift().rolling(window).max())
+        exit_signal = close < x.l.shift().rolling(exit_length).min()
+        return entry.astype(float).where(entry | exit_signal).ffill().fillna(0.)
+    elif s.family == "volume_acceptance":
+        breakout = x.h.shift(2).rolling(window).max()
+        demand = x.v.shift() > s.level * x.v.shift(2).rolling(window).median()
+        event = demand & (close.shift() > breakout) & (close > breakout)
+    elif s.family == "flush_recovery":
+        support = x.l.shift(2).rolling(window).min()
+        flush = x.v.shift() > s.level * x.v.shift(2).rolling(window).median()
+        event = flush & (close.shift() < support) & (close > support)
+    else:
+        raise ValueError("Unknown combination")
+    return event.rolling(exit_length, min_periods=1).max()
+
 def targets(x,s):
     c=x.c
     f,n,k=s.fast,s.slow,s.level
@@ -86,6 +130,8 @@ def targets(x,s):
         strong_close = (x.h > x.l) & (c >= x.l + .75 * (x.h - x.l))
         event = (c < c.shift(12)) & (x.v > k * volume_base) & strong_close
         return event.rolling(f, min_periods=1).max()
+    if s.family in FIXED_STUDIES:
+        return combination_target(x, s)
     atr,rsi=common(x,f)
     ema=c.ewm(span=f,adjust=False,min_periods=f).mean()
     slow=c.ewm(span=n,adjust=False,min_periods=n).mean()

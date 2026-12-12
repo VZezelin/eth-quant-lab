@@ -14,9 +14,14 @@ HOUR=60*MINUTE
 WARM=192
 EMBARGO=48*HOUR
 HOLDOUT=90*DAY
-ENGINE="spot-close-latency-v1"
+ENGINE="spot-close-latency-v2"
 BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
-STUDIES = (Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0))
+STUDIES = (
+    Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0),
+    Spec("connors_pullback", 5, 150), Spec("nr7_break", 24, 96),
+    Spec("moving_restart", 36, 80), Spec("quiet_channel", 24, 96),
+    Spec("volume_acceptance", 48, 72, 1.5), Spec("flush_recovery", 24, 48, 2.0),
+)
 
 def stable_seed(key):
     return int.from_bytes(hashlib.sha256(str(key).encode()).digest()[:4],"big")
@@ -144,9 +149,10 @@ def record(db,s,stage,a,b,result,t,group=""):
 def setup(db,t):
     with db.tx():
         # Session spot (1), session pair (2), turn of month (2), reclaim (3)
-        # and the two registered spot signals mirrored on perpetuals (4).
-        if db.get("outside_trials", 0) < 12:
-            db.set("outside_trials", 12)
+        # and two perpetual directions for each of the eight fixed spot rules.
+        external_count = 8 + 2 * len(STUDIES)
+        if db.get("outside_trials", 0) < external_count:
+            db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):
             settings = db.get("rules", {})
             if settings.get("trials_per_day", 6) == 6:

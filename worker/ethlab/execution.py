@@ -126,7 +126,9 @@ def simulate(x,signal,s,r,*,benchmark=False):
             a.pending=None
         px=closes[i]; at=t+dt-1
         target,reason=(float(targets[i]),"strategy allocation") if benchmark else a.risk(at,px,vol[i],r,float(targets[i]))
-        if a.pending is None or reason!="strategy allocation":
+        # Replace an ordinary signal once. Rewriting an outstanding forced sale
+        # on every close would perpetually postpone its first eligible open.
+        if a.pending is None or (reason != "strategy allocation" and a.pending["reason"] == "strategy allocation"):
             a.pending=plan(a,target,px,at,s,reason,r)
         eq.append(a.equity(px)); pos.append(a.qty*px>=r.min_notional); times.append(at); prev=t
     met=stats(times,eq,pos,fills)

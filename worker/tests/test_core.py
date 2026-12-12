@@ -109,6 +109,30 @@ def test_simulation_cannot_fill_signal_bar_or_next_open_before_latency():
     n,_,cash=simulate(x,np.zeros(len(x)),Spec("cash"),Rules(),benchmark=True)
     assert n["pnl"]==0 and cash==[] and len(c)==len(x)
 
+@pytest.mark.parametrize("drop,reason", [(12, "daily loss"), (45, "maximum drawdown")])
+def test_persistent_risk_exit_keeps_its_original_latency(drop, reason):
+    x = bars(9).assign(o=100., c=100., v=10000.)
+    x.loc[3:, ["o", "c"]] = 100. - drop
+    _, _, fills = simulate(x, np.ones(len(x)), Spec("ema"), Rules())
+    assert [f["side"] for f in fills] == ["buy", "sell"]
+    assert fills[-1]["reason"] == reason
+    assert fills[-1]["signal_t"] == START + 4*HOUR - 1
+    assert fills[-1]["t"] == START + 5*HOUR
+    assert fills[-1]["pnl"] < 0
+
+def test_paper_forced_exit_supersedes_passive_sale(db):
+    rules = Rules()
+    s = Spec("grid", order="limit")
+    a = Account(cash=9000, qty=10, cost=1000)
+    a.pending = plan(a, .05, 100., START, s, "strategy allocation", rules)
+    book = dict(t=START+1000, bid=99.99, ask=100.01, bq=2000., aq=2000.)
+    Arena.process(db, s.id, s, a, 0., "daily loss", START, book, rules)
+    assert a.pending["kind"] == "market" and a.pending["qty"] == 10
+    book["t"] += rules.latency_ms
+    Arena.process(db, s.id, s, a, 0., "daily loss", START, book, rules)
+    assert a.pending is None and a.qty == 0
+    assert db.val("SELECT count(*) FROM fills") == 1
+
 def test_risk_and_monte_carlo():
     a=Account();r=Rules()
     assert a.risk(START,100,0,r,1)[0]==r.max_position

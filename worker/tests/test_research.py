@@ -213,7 +213,7 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
     assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 12 + 1
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 24 + 1
     db.close()
 
 
@@ -227,3 +227,17 @@ def test_study_signals_use_closed_bars_and_expire():
         signal = causal(bars, spec)
         assert list(np.flatnonzero(signal)) == list(range(trigger, trigger + spec.fast))
         assert causal(bars.iloc[:trigger+1], spec).iloc[-1] == 1
+
+
+def test_registered_combinations_cannot_use_future_prices_or_cross_gaps():
+    from ethlab.research import STUDIES, causal
+    rng = np.random.default_rng(15)
+    prices = 2000 * np.exp(rng.normal(0, .008, 3000).cumsum())
+    bars = pd.DataFrame(dict(t=START+np.arange(len(prices))*HOUR, c=prices,
+                             h=prices*1.002, l=prices*.998, v=rng.lognormal(size=len(prices))))
+    for spec in STUDIES[2:8]:
+        series = causal(bars, spec)
+        assert series.isin([0., 1.]).all() and series.sum() > 0
+        pd.testing.assert_series_equal(series.iloc[:1300], causal(bars.iloc[:1300], spec))
+        broken = bars.drop(1500)
+        pd.testing.assert_series_equal(causal(broken, spec).loc[1501:], causal(bars.loc[1501:], spec))

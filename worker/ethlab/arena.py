@@ -83,7 +83,9 @@ class Arena:
     @staticmethod
     def process(db,ident,s,a,goal,reason,latest,b,r):
         t=b["t"]; mid=(b["bid"]+b["ask"])/2
-        if a.pending and (t-a.pending["t"]>MINUTE or (reason!="strategy allocation" and a.pending["side"]>0)):
+        if a.pending and (t-a.pending["t"]>MINUTE or
+                          (reason!="strategy allocation" and
+                           (a.pending["side"]>0 or a.pending["kind"]=="limit"))):
             db.sql("UPDATE signals SET status='expired' WHERE version=? AND t=?",(ident,a.pending["t"]))
             a.pending=None
         if a.pending:

@@ -72,7 +72,7 @@ def simulate(prices, signals, side):
 if __name__ == "__main__":
     spot, prices = load(Path(sys.argv[1]))
     quarters = pd.to_datetime(spot.t,unit="ms",utc=True).dt.quarter
-    for spec in STUDIES:
+    for spec in STUDIES[:2]:
         signal = causal(spot,spec)
         for side in (1,-1):
             print(spec.id,side,simulate(prices,signal,side))
