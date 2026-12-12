@@ -16,6 +16,7 @@ EMBARGO=48*HOUR
 HOLDOUT=90*DAY
 ENGINE="spot-close-latency-v1"
 BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
+STUDIES = (Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0))
 
 def stable_seed(key):
     return int.from_bytes(hashlib.sha256(str(key).encode()).digest()[:4],"big")
@@ -107,7 +108,10 @@ def trial_family_size(db, group, planned):
         if size is None:
             previous = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND id NOT LIKE ?",
                               (group + "/%",))
-            size = previous + planned
+            # Conservatively charge every screened parameter draw, including repeats.
+            screens = db.rows("SELECT v FROM kv WHERE k LIKE ?", ("screen/bulk-%",))
+            screened = sum(json.loads(row["v"])["variants"] for row in screens)
+            size = previous + planned + screened + db.get("outside_trials", 0)
             db.set(key, size)
     return size
 
@@ -139,6 +143,10 @@ def record(db,s,stage,a,b,result,t,group=""):
 
 def setup(db,t):
     with db.tx():
+        # Pre-existing external screens: session spot (1), session pair (2),
+        # turn of month (2) and perpetual reclaim (3). Never reset the count.
+        if db.get("outside_trials") is None:
+            db.set("outside_trials", 8)
         if not db.get("intraday_search_configured"):
             settings = db.get("rules", {})
             if settings.get("trials_per_day", 6) == 6:
@@ -186,7 +194,7 @@ def evaluate(db,t,r,*,bulk=False):
         if pilot:
             count = min(len(COMBINATIONS), r.trials_per_day - used)
         if bulk and not pilot:
-            count = 8
+            count = min(8, r.trials_per_day - used)
         if count <= 0:
             return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
@@ -210,7 +218,11 @@ def evaluate(db,t,r,*,bulk=False):
         if batch.startswith("bulk-"):
             from .screen import screen
             best, summary = screen(train,stable_seed(batch),r,4)
-            saved = [(s.payload(),"train_screen",None) for s in best] + saved[:4]
+            studies = [(s.payload(), "registered_v1", None) for s in STUDIES
+                       if not db.val("SELECT count(*) FROM experiments WHERE version=? AND stage='validation'", (s.id,))]
+            ranked = studies + [(s.payload(), "train_screen", None) for s in best]
+            # Keep the family exploration slot when the screen supplies finalists.
+            saved = (ranked + saved[-1:] + saved[:-1])[:count]
         if batch.startswith("combo1-"):
             saved = [(Spec(family).payload(), "combination_pilot", None) for family in COMBINATIONS[:count]]
         with db.tx():
@@ -262,8 +274,16 @@ def evaluate(db,t,r,*,bulk=False):
             record(db,s,"training",a,train_end,{**compact(m),"score":score(m)},t,batch)
             record(db,s,"walk_forward",a,cutoff,wf,t,batch)
             record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
-        if batch.startswith("combo1-"):
-            print(f"PILOT_RESULT family={s.family} folds={[round(f['net_return'], 5) for f in folds]} closes={sum(f['closes'] for f in folds)} passed={bool(passed)}", flush=True)
+        print("VALIDATION_RESULT", enc({
+            "batch": batch, "version": s.id, "passed": bool(passed),
+            "net": [round(f["net_return"], 6) for f in folds],
+            "closes": sum(f["closes"] for f in folds),
+            "worst_dd": max(f["drawdown"] for f in folds),
+            "stress": sm["net_return"], "worst_neighbor": min(neighbors),
+            "walk_forward_positive": wf["positive_folds"], "trials": multiplicity,
+            "p_status": stress["p_status"], "adjusted_p_upper": adjusted,
+            "lower_return": stress["lower_return"], "drawdown95": stress["drawdown95"],
+        }), flush=True)
     with db.tx():
         if db.get("completed_generation")==batch:return
         fresh=[x for x in db.rows("SELECT version,result FROM experiments WHERE stage='validation' AND id LIKE ?",(batch+"/%",)) if json.loads(x["result"])["passed"]]

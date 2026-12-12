@@ -192,6 +192,38 @@ def test_bulk_screen_uses_distinct_parameters_and_charges_next_open_turnover():
     assert len({spec.id for spec in selected}) == 4
     assert summary["best_training_score"] > 0
     # A flat execution price eliminates returns even with bullish close signals.
-    _, flat = screen(bars.assign(o=100.), 12, rules, 4)
+    rejected, flat = screen(bars.assign(o=100.), 12, rules, 4)
     assert flat["best_training_score"] < 0
+    assert rejected == []
     assert selected == screen(bars, 12, rules, 4)[0]
+
+
+def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
+    from ethlab.research import STUDIES, evaluate
+    day = START + 4 * 365 * DAY
+    db = Store("sqlite:///:memory:")
+    setup(db, day)
+    rules = Rules(trials_per_day=1)
+    times = np.arange(START, day, HOUR)
+    bars = pd.DataFrame(dict(t=times, o=100., h=101., l=99., c=100., v=100., q=10000., imb=np.nan))
+    monkeypatch.setattr("ethlab.research.history", lambda *args: bars)
+    db.set("combination_pilot_v1", True)
+    db.set("screen/bulk-previous", {"variants": 2048})
+    evaluate(db, day, rules, bulk=True)
+    evaluate(db, day + HOUR, rules, bulk=True)
+    rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
+    assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 8 + 1
+    db.close()
+
+
+def test_study_signals_use_closed_bars_and_expire():
+    from ethlab.research import STUDIES, causal
+    times = START + np.arange(225) * HOUR
+    bars = pd.DataFrame(dict(t=times, h=101., l=99., c=100., v=100.))
+    bars.loc[167, ["h", "c"]] = [111., 110.]
+    bars.loc[195, ["l", "h", "c", "v"]] = [90., 100., 99., 250.]
+    for spec, trigger in zip(STUDIES, (167, 195)):
+        signal = causal(bars, spec)
+        assert list(np.flatnonzero(signal)) == list(range(trigger, trigger + spec.fast))
+        assert causal(bars.iloc[:trigger+1], spec).iloc[-1] == 1

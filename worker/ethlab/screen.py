@@ -4,7 +4,7 @@ from .strategy import Spec
 from .config import MINUTE
 
 def screen(train, seed, rules, finalists):
-    # Match validation's gap reset. The cheap ranking uses next-open fills.
+    # After a close, the first open past positive latency is two bars ahead.
     x = train.tail(8192)
     close = x.c.to_numpy()
     opening = x.o.to_numpy()
@@ -12,9 +12,10 @@ def screen(train, seed, rules, finalists):
     age = np.arange(len(t)) - np.maximum.accumulate(
         np.where(np.r_[True, np.diff(t) != 60 * MINUTE], np.arange(len(t)), 0))
     ret = np.zeros(len(t))
-    valid = np.r_[np.diff(t) == 60 * MINUTE, False] & np.r_[np.diff(t, 2) == 0, False, False]
+    valid = np.zeros(len(t), dtype=bool)
+    valid[:-3] = age[3:] >= 3
     idx = np.flatnonzero(valid)
-    ret[idx] = opening[idx + 2] / opening[idx + 1] - 1
+    ret[idx] = opening[idx + 3] / opening[idx + 2] - 1
     def momentum(n):
         out = np.full(len(t), -np.inf)
         out[n:] = close[n:] / close[:-n] - 1
@@ -43,10 +44,12 @@ def screen(train, seed, rules, finalists):
     rows.sort(reverse=True)
     best = []
     for score, f, n, k in rows:
+        if score <= 0:
+            break
         if any(abs(int(f)-s.fast)<3 and abs(int(n)-s.slow)<12 for s in best):
             continue
         best.append(Spec("dual_momentum",int(f),int(n),round(float(k),2)))
         if len(best)==finalists:
             break
     return best, {"seed":seed,"variants":len(rows),"bars":len(x),"from":int(t[0]),
-                  "to":int(t[-1]),"best_training_score":float(rows[0][0]),"protocol":"dual-open-v1"}
+                  "to":int(t[-1]),"best_training_score":float(rows[0][0]),"protocol":"dual-latency-v2"}

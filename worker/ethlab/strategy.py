@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
+FIXED_STUDIES = ("shock_follow", "absorption")
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
@@ -21,7 +22,7 @@ class Spec:
     weights: tuple=()
 
     def __post_init__(self):
-        if self.family not in (*FAMILIES,"hold","cash") or self.gate not in FILTERS or self.order not in ("market","limit"):
+        if self.family not in (*FAMILIES,*FIXED_STUDIES,"hold","cash") or self.gate not in FILTERS or self.order not in ("market","limit"):
             raise ValueError("Invalid strategy vocabulary")
         if type(self.fast)!=int or type(self.slow)!=int or not 3<=self.fast<self.slow<=160 or not .25<=self.level<=3:
             raise ValueError("Invalid parameters")
@@ -74,6 +75,17 @@ def targets(x,s):
     out=pd.Series(0.,index=x.index)
     if s.family in ("cash","hold"):
         return out+(s.family=="hold")
+    if s.family == "shock_follow":
+        # Caporale & Plastun, CESifo 2019: our UTC adaptation of abnormal daily returns.
+        prior = c.pct_change(fill_method=None).shift(24).rolling(n).std()
+        day_end = (x.t // 3_600_000) % 24 == 23
+        event = day_end & (c.pct_change(24, fill_method=None) > k * np.sqrt(24) * prior)
+        return event.rolling(f, min_periods=1).max()
+    if s.family == "absorption":
+        volume_base = x.v.shift().rolling(n).median()
+        strong_close = (x.h > x.l) & (c >= x.l + .75 * (x.h - x.l))
+        event = (c < c.shift(12)) & (x.v > k * volume_base) & strong_close
+        return event.rolling(f, min_periods=1).max()
     atr,rsi=common(x,f)
     ema=c.ewm(span=f,adjust=False,min_periods=f).mean()
     slow=c.ewm(span=n,adjust=False,min_periods=n).mean()
@@ -172,7 +184,7 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
         parent=None
         if previous and i%3==1:
             p=previous[int(rng.integers(min(5,len(previous))))][0]
-            if p.family not in ("ml","imbalance"):
+            if p.family not in ("ml","imbalance",*FIXED_STUDIES):
                 s=replace(s,family=p.family,fast=p.fast,gate=p.gate,weights=(),order=p.order)
                 parent=p.id
                 method="genetic"
