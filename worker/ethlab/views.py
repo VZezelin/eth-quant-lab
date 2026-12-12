@@ -31,7 +31,9 @@ def snapshot(db,t=None):
             "counts":{"tested":len(vals),"rejected":sum(not json.loads(v["result"])["passed"] for v in vals),
                       "active":sum(v["role"] in ("champion","challenger") for v in accounts),
                       "references":sum(v["role"]=="reference" for v in accounts),
-                      "fills":db.val("SELECT count(*) FROM fills"),"tape":db.val("SELECT count(*) FROM tape")},
+                      "fills":db.val("SELECT count(*) FROM fills WHERE version NOT LIKE ?",("diagnostic/%",)),
+                      "diagnostic_fills":db.val("SELECT count(*) FROM fills WHERE version LIKE ?",("diagnostic/%",)),
+                      "tape":db.val("SELECT count(*) FROM tape")},
             "queue":db.rows("SELECT kind,state,count(*) AS n FROM jobs GROUP BY kind,state"),
             "budget":{"limit_usd":30,"actual":db.get("billing"),"last_cpu_s":db.get("last_research_cpu_s"),
                       "archive_budget_mb":cfg["archive_budget_mb"]},"design_cutoff":db.get("design_cutoff"),"stream":db.get("stream"),"rest":db.get("rest"),
@@ -45,7 +47,7 @@ def reports(db,t):
         if db.val("SELECT id FROM reports WHERE id=?",(key,)): continue
         start=day-span
         ranks=[]
-        for a in db.rows("SELECT id,role FROM accounts"):
+        for a in db.rows("SELECT id,role FROM accounts WHERE id NOT LIKE ?",("diagnostic/%",)):
             m,_=portfolio_metrics(db,a["id"],start,day)
             if m: ranks.append({"id":a["id"],"role":a["role"],**m})
         ranks.sort(key=lambda v:-v["net_return"])
@@ -57,7 +59,7 @@ def reports(db,t):
         best=sorted(results,key=lambda v:-v["score"])[:3]
         body={"start":start,"end":day,"tested":len(results),"qualified":sum(x["passed"] for x in results),"ranking":ranks,
               "best_validation_scores":[x["score"] for x in best],"regimes":[x["regimes"] for x in best],
-              "fills":db.val("SELECT count(*) FROM fills WHERE t>=? AND t<?",(start,day)),
+              "fills":db.val("SELECT count(*) FROM fills WHERE t>=? AND t<? AND version NOT LIKE ?",(start,day,"diagnostic/%")),
               "issues":db.rows("SELECT t,kind,message FROM events WHERE t>=? AND t<? AND kind IN ('error','data_quality','disconnect') ORDER BY t DESC LIMIT 30",(start,day)),
               "billing":db.get("billing"),"first_observation":db.val("SELECT min(opened) FROM accounts")}
         db.sql("INSERT INTO reports VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",(key,t,kind,enc(body),"saved"))

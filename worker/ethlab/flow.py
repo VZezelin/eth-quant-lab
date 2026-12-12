@@ -9,6 +9,10 @@ HORIZONS = {
     "thin_retest": 48, "slow_build": 48, "failed_auction": 24,
     "overnight_inventory": 16, "churn_release": 36, "turnover_drought": 48,
 }
+SHORT_HORIZONS = {
+    "price_repair": 8, "range_imbalance": 12,
+    "liquidity_return": 8, "path_reset": 12,
+}
 
 def development_scores():
     """Apply the frozen three-period screen before any control admission."""
@@ -44,6 +48,28 @@ def event(bars, family):
     def prior_high(hours):
         return bars.h.shift().rolling(hours).max()
 
+    if family == "price_repair":
+        below = close < price
+        repair = (close > price) & below.shift(1, fill_value=False) & below.shift(2, fill_value=False)
+        return repair & (bars.l > bars.l.shift()) & (ticket > ticket.shift().rolling(24).median())
+    if family == "range_imbalance":
+        lower = np.minimum(bars.o, close) - bars.l
+        upper = bars.h - np.maximum(bars.o, close)
+        defended = lower.rolling(4).sum() > 2 * upper.rolling(4).sum()
+        return defended & (close > bars.h.shift()) & (close > close.shift(24))
+    if family == "liquidity_return":
+        # Five strictly preceding observations at the same hour UTC.
+        same_hour = np.column_stack([count.shift(24 * day) for day in range(1, 6)])
+        typical = count.astype(float)
+        typical[:] = np.median(same_hour, axis=1)
+        transition = (count > typical) & (count.shift() < typical.shift())
+        return transition & (close > prior_high(2)) & (ticket > ticket.shift())
+    if family == "path_reset":
+        travel = close.diff().abs().shift().rolling(24).sum()
+        displacement = close.shift() - close.shift(25)
+        level = vwap(6).shift()
+        return ((displacement > 0) & (displacement < .20 * travel) &
+                (close > level) & (close.shift() < level))
     if family == "ticket_divergence":
         large = ticket > 1.8 * ticket.shift().rolling(72).median()
         sparse = count < count.shift().rolling(72).median()

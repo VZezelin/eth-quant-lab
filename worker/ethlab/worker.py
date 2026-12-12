@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import requests
 from websockets.sync.client import connect
-from .arena import Arena,quote,review
+from .arena import Arena,quote,review,start_diagnostics
 from .config import DAY,MINUTE,FRAMES,Rules,runtime_url
 from .db import Store,enc,now_ms
 from .market import STREAM,INSERT_BAR,candle,download,exchange_rules,ms,public,rest_tail,save_archive,seed_archives
@@ -302,6 +302,7 @@ def main():
                 if time.monotonic()>=deadline: raise SystemExit("Leadership handover timed out")
                 time.sleep(1)
         setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
+        start_diagnostics(db,now_ms())
         db.event("startup","Worker acquired leadership")
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
         threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background)]

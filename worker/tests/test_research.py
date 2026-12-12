@@ -213,7 +213,7 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
     assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 54 + 20
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 66 + 20
     db.close()
 
 
@@ -260,3 +260,21 @@ def test_flow_horizon_prefix_and_trade_count():
     assert list(np.flatnonzero(causal(bars, FLOW_STUDIES[0]))) == list(range(180, 216))
     assert causal(bars.drop(181), FLOW_STUDIES[0]).loc[182:].sum() == 0
     assert not causal(bars.assign(n=0), FLOW_STUDIES[0]).any()
+
+
+def test_identical_unproductive_training_stops_without_erasing_trials():
+    from ethlab.screen import bounded_screen
+    from ethlab.research import trial_family_size
+    db=Store("sqlite:///:memory:")
+    train=pd.DataFrame(dict(t=START+np.arange(600)*HOUR,o=100.,c=100.))
+    rules=Rules()
+    for k in range(4):
+        best, details=bounded_screen(db,train,k,rules,4)
+        assert not best
+        assert details["variants"]==(2048 if k<2 else 0)
+        db.set("screen/bulk-"+str(k),details)
+    assert trial_family_size(db,"next",8)==4104
+    assert bounded_screen(db,train,10,Rules(taker_bps=15),4)[1]["variants"]==2048
+    train.loc[50,"o"]=101.
+    assert bounded_screen(db,train,10,rules,4)[1]["variants"]==2048
+    db.close()

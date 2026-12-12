@@ -8,7 +8,7 @@ from .config import DAY, MINUTE, START, SEED_CASH
 from .db import enc,now_ms
 from .execution import Account,simulate
 from .market import history
-from .flow import HORIZONS, DEVELOPMENT
+from .flow import HORIZONS, SHORT_HORIZONS, DEVELOPMENT
 from .strategy import COMBINATIONS, Spec, candidates, context, targets, fit_model
 
 HOUR=60*MINUTE
@@ -18,6 +18,7 @@ HOLDOUT=90*DAY
 ENGINE="spot-close-latency-v2"
 BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
 FLOW_STUDIES = tuple(Spec(name, hours, 96) for name, hours in HORIZONS.items())
+SHORT_STUDIES = tuple(Spec(name, hours, 120) for name, hours in SHORT_HORIZONS.items())
 STUDIES = (
     Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0),
     Spec("connors_pullback", 5, 150), Spec("nr7_break", 24, 96),
@@ -162,6 +163,9 @@ def setup(db,t):
         # Two cross-market rules each add one spot and two perpetual trials.
         # Reserve both derivatives directions for every additional event.
         external_count = 8 + 2 * len(STUDIES) + 6 + 2 * len(FLOW_STUDIES)
+        # The four shorter entries failed development. Charge all three
+        # directions even though none will enter the validation queue.
+        external_count += 3 * len(SHORT_STUDIES)
         if db.get("outside_trials", 0) < external_count:
             db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):
@@ -233,8 +237,8 @@ def evaluate(db,t,r,*,bulk=False):
     if saved is None:
         saved=[(s.payload(),method,parent) for s,method,parent in candidates(stable_seed(batch),prior,train,count,ml_ok,train.imb.notna().mean()>.97)]
         if batch.startswith("bulk-"):
-            from .screen import screen
-            best, summary = screen(train,stable_seed(batch),r,4)
+            from .screen import bounded_screen
+            best, summary = bounded_screen(db,train,stable_seed(batch),r,4)
             tested = {row["version"] for row in db.rows("SELECT version FROM experiments WHERE stage='validation'")}
             studies = [(s.payload(), "registered_v1", None) for s in STUDIES if s.id not in tested]
             ordered = sorted(FLOW_STUDIES, key=lambda s: not DEVELOPMENT.get(s.id, {}).get("positive"))

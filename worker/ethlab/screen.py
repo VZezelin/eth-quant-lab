@@ -1,7 +1,37 @@
 """Training-only vectorized screen for dual-horizon spot momentum."""
+import hashlib
+import json
 import numpy as np
 from .strategy import Spec
 from .config import MINUTE
+
+def bounded_screen(db, train, seed, rules, finalists):
+    """Pause only this training search after two empty 2048-draw batches.
+
+    New candles, repairs, execution assumptions or a protocol change reset
+    the pause. Previously screened draws remain in the multiplicity ledger.
+    """
+    window = train.tail(8192)
+    inputs = ("dual-latency-v2", rules.max_position, rules.taker_bps,
+              rules.slippage_bps, rules.spread_bps)
+    digest = hashlib.sha256(repr(inputs).encode())
+    for col in ("t","o","c"):
+        digest.update(window[col].to_numpy(dtype="<f8").tobytes())
+    key = digest.hexdigest()
+    recent = db.rows("SELECT v FROM kv WHERE k LIKE ? ORDER BY k DESC", ("screen/bulk-%",))
+    empty = 0
+    for row in recent:
+        attempt = json.loads(row["v"])
+        if attempt.get("training_digest") != key or not attempt["variants"]:
+            continue
+        if attempt["best_training_score"] > 0:
+            break
+        empty += 1
+        if empty == 2:
+            return [], dict(variants=0, training_digest=key, protocol=inputs[0],
+                            reason="unchanged_training_two_empty_batches")
+    best, summary = screen(train, seed, rules, finalists)
+    return best, dict(summary, training_digest=key)
 
 def screen(train, seed, rules, finalists):
     # After a close, the first open past positive latency is two bars ahead.

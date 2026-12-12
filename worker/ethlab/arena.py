@@ -1,11 +1,55 @@
 import json
 import math
-from .config import DAY,MINUTE
+from .config import DAY,MINUTE,SEED_CASH
 from .db import enc
 from .execution import Account,fill,plan,stats
 from .market import df
-from .research import HOUR,WARM,causal
+from .research import BASE,FLOW_STUDIES,HOUR,WARM,causal
+from .flow import event
 from .strategy import Spec
+
+DIAGNOSTICS = {"wick_transfer-4775157e13c0", "thin_retest-e1f0f03eea13"}
+
+def start_diagnostics(db,t):
+    """One prospective execution observation per frozen spec, including across restarts."""
+    opened=(t//HOUR+1)*HOUR
+    with db.tx():
+        for spec in FLOW_STUDIES:
+            if spec.id not in DIAGNOSTICS: continue
+            ident="diagnostic/"+spec.id
+            db.sql("INSERT INTO versions VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+                   (ident,t,enc(spec.payload()),spec.id,"execution_diagnostic"))
+            db.sql("INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
+                   (ident,"diagnostic",opened,enc(Account().__dict__)))
+    diagnostic_report(db,t)
+
+def diagnostic_report(db,t):
+    for row in db.rows("SELECT id,role,opened FROM accounts WHERE role IN ('diagnostic','diagnostic_done')"):
+        ident=row["id"]
+        marks=db.row("SELECT min(t) AS first_t,max(t) AS last_t,count(*) AS minutes,max(dd) AS dd FROM marks WHERE version=?",(ident,))
+        start,end=marks["first_t"],marks["last_t"]
+        result={**row,**marks,"as_of":t,"expires":row["opened"]+30*DAY,"qualifying":False}
+        if end is not None:
+            value=db.val("SELECT equity FROM marks WHERE version=? AND t=?",(ident,end))
+            eth=[db.val("SELECT equity FROM marks WHERE version=? AND t=?",(BASE[1].id,stamp)) for stamp in (start,end)]
+            fills=db.row("SELECT count(pnl) AS closes,coalesce(sum(fee),0) AS fees FROM fills WHERE version=?",(ident,))
+            result.update(**fills,net=value/SEED_CASH-1,usdt=0.,eth=eth[1]/eth[0]-1 if all(eth) else None)
+        print("DIAGNOSTIC_REVIEW",enc(result),flush=True)
+
+def diagnostic_target(db,row,s,a,bars,latest,t,mid,r):
+    """Only a new, timely event may start a position. Persist its expiry atomically."""
+    if t>=row["opened"]+30*DAY or a.equity(mid)<=a.peak*(1-r.degrade_drawdown):
+        a.halted=True
+    if a.halted: return 0.
+    invested=a.qty*mid>=r.min_notional
+    if a.last_signal==latest: return float(invested)
+    key="expiry/"+row["id"]
+    if latest>=row["opened"] and 0<=t-latest-HOUR<=2*MINUTE:
+        tail=bars.iloc[bars.t.diff().ne(HOUR).to_numpy().nonzero()[0][-1]:]
+        if bool(event(tail,s.family).iloc[-1]):
+            db.set(key,latest+s.fast*HOUR)
+            return 1.
+    return float(invested and latest<db.get(key,0))
 
 def quote(t,data):
     bids,asks=data["bids"],data["asks"]
@@ -24,6 +68,7 @@ def portfolio_metrics(db,ident,a=0,b=2**62):
     initial=db.val("SELECT equity FROM marks WHERE version=? AND t<? ORDER BY t DESC LIMIT 1",(ident,a)) or 10000
     m=stats([v["t"] for v in marks],[v["equity"] for v in marks],[v["eth"]>0 for v in marks],fills,initial)
     m.pop("daily_returns",None)
+    m["drawdown"]=max(m["drawdown"],max(v["dd"] for v in marks))
     m["observed_minutes"]=len(marks)
     m["observed_days"]=len({row["t"]//DAY for row in marks})
     stride=max(1,len(marks)//140)
@@ -60,23 +105,35 @@ class Arena:
                     db.sql("INSERT INTO book_features VALUES (?,1,?) ON CONFLICT(t) DO UPDATE SET n=book_features.n+1,sum_imb=book_features.sum_imb+excluded.sum_imb",(t//HOUR*HOUR,imb))
                 self.last=t
             for row in db.rows("SELECT a.*,v.spec FROM accounts a JOIN versions v ON v.id=a.id ORDER BY a.id"+(" FOR UPDATE OF a" if db.pg else "")):
+                diagnostic=row["id"].startswith("diagnostic/")
+                if diagnostic and (row["role"]!="diagnostic" or t<row["opened"]): continue
                 spec=Spec(**json.loads(row["spec"])); a=Account(**json.loads(row["state"]))
                 if blocked or row["role"]=="retired":
                     if a.pending:
                         db.sql("UPDATE signals SET status='cancelled' WHERE version=? AND t=?",(row["id"],a.pending["t"]))
                         a.pending=None
+                        db.sql("UPDATE accounts SET state=? WHERE id=?",(enc(a.__dict__),row["id"]))
+                    # Neither a stale mark nor a paused account contributes coverage.
+                    continue
                 else:
-                    if spec.id not in self.targets:
-                        self.targets[spec.id]=float(causal(self.bars,spec).iloc[-1])
-                    target=self.targets[spec.id]
+                    if diagnostic:
+                        target=diagnostic_target(db,row,spec,a,self.bars,latest,t,mid,r)
+                    else:
+                        if spec.id not in self.targets:
+                            self.targets[spec.id]=float(causal(self.bars,spec).iloc[-1])
+                        target=self.targets[spec.id]
                     raw_reference=row["role"]=="reference" and spec.family in ("cash","hold")
                     goal,reason=(target,"strategy allocation") if raw_reference else a.risk(t,mid,vol,r,target)
+                    if diagnostic and a.halted:
+                        reason="diagnostic expiry" if t>=row["opened"]+30*DAY else "diagnostic drawdown"
                     self.process(db,row["id"],spec,a,goal,reason,latest,book,r)
                 value=a.equity(mid);a.peak=max(a.peak,value)
                 role="retired" if row["role"]=="winding_down" and a.qty*mid<r.min_notional else row["role"]
+                if diagnostic and a.halted and a.qty*mid<r.min_notional and a.pending is None:
+                    role="diagnostic_done"
                 db.sql("UPDATE accounts SET state=?,role=? WHERE id=?",(enc(a.__dict__),role,row["id"]))
                 bar=t//MINUTE*MINUTE
-                db.sql("INSERT INTO marks VALUES (?,?,?,?,?,?) ON CONFLICT(version,t) DO UPDATE SET equity=excluded.equity,eth=excluded.eth,usdt=excluded.usdt,dd=excluded.dd",
+                db.sql("INSERT INTO marks VALUES (?,?,?,?,?,?) ON CONFLICT(version,t) DO UPDATE SET equity=excluded.equity,eth=excluded.eth,usdt=excluded.usdt,dd=CASE WHEN marks.dd>excluded.dd THEN marks.dd ELSE excluded.dd END",
                        (row["id"],bar,value,a.qty,a.cash,1-value/a.peak))
             db.set("market_ready",not blocked)
 
@@ -118,12 +175,13 @@ class Arena:
                     a.pending["reason"] if a.pending else f"{s.family}: {reason}","pending" if a.pending else "hold"))
 
 def review(db,t,r):
-    rows=db.rows("SELECT id,role,opened FROM accounts WHERE role IN ('champion','challenger','winding_down') ORDER BY id"+(" FOR UPDATE" if db.pg else ""))
+    diagnostic_report(db,t)
+    rows=db.rows("SELECT id,role,opened FROM accounts WHERE role IN ('champion','challenger','winding_down') AND id NOT LIKE ? ORDER BY id"+(" FOR UPDATE" if db.pg else ""),("diagnostic/%",))
     qualified=[]
     print("PAPER_REVIEW", t, "accounts", len(rows), "min_days", r.paper_min_days,
           "min_closes", r.paper_min_closes, "dd_limit", r.degrade_drawdown, flush=True)
     for row in rows:
-        m,_=portfolio_metrics(db,row["id"],t-30*DAY,t+1)
+        m,_=portfolio_metrics(db,row["id"],max(row["opened"],t-30*DAY),t+1)
         if not m: continue
         if row["role"]=="winding_down": continue
         print("PAPER_EVIDENCE", enc({
@@ -139,7 +197,9 @@ def review(db,t,r):
             db.sql("UPDATE accounts SET role='winding_down',state=? WHERE id=?",(enc(a.__dict__),row["id"]))
             db.event("disqualification",row["id"],t);continue
         if t-row["opened"]>=r.paper_min_days*DAY and m["observed_minutes"]>=.90*min(r.paper_min_days,30)*1440 and m["closes"]>=r.paper_min_closes and m["net_return"]>0 and (m["sharpe"] or 0)>0:
-            qualified.append(((m["sharpe"] or 0)-3*m["drawdown"],row["id"]))
+            control=db.val("SELECT result FROM experiments WHERE version=? AND stage='holdout' AND ts<=? ORDER BY ts DESC LIMIT 1",(row["id"],row["opened"]))
+            if control and json.loads(control).get("passed") is True:
+                qualified.append(((m["sharpe"] or 0)-3*m["drawdown"],row["id"]))
     if qualified:
         champion=max(qualified)[1]
         old=db.val("SELECT id FROM accounts WHERE role='champion'")
