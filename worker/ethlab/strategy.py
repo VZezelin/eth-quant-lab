@@ -7,8 +7,9 @@ import pandas as pd
 from . import flow
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
+SLOW_HOURS = {"swing_reclaim": 12, "swing_expansion": 24, "swing_accumulation": 48}
 FIXED_STUDIES = ("shock_follow", "absorption", "connors_pullback", "nr7_break",
-                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS) + tuple(flow.SHORT_HORIZONS)
+                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS) + tuple(flow.SHORT_HORIZONS) + tuple(SLOW_HOURS)
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
@@ -126,12 +127,43 @@ def combination_target(x, s):
         raise ValueError("Unknown combination")
     return event.rolling(exit_length, min_periods=1).max()
 
+def slow_event(x, s):
+    """First qualifying closed hour after a quiet period. No repeated extensions."""
+    c = x.c
+    mean = c.rolling(s.slow).mean()
+    if s.family == "swing_reclaim":
+        # In a rising multi-day market, buy a recovery of the one-day mean.
+        day = c.rolling(24).mean()
+        raw = ((mean > mean.shift(12)) & (day > mean) &
+               (c.shift() <= day.shift()) & (c > day))
+    elif s.family == "swing_expansion":
+        changes = c.pct_change(fill_method=None).shift()
+        quiet = changes.rolling(12).std() < changes.rolling(s.slow).std()
+        raw = (quiet & (c > x.h.shift().rolling(24).max()) &
+               (x.v > x.v.shift().rolling(24).median()))
+    elif s.family == "swing_accumulation":
+        # Volume concentrated near the highs, then a breakout of the prior range.
+        position = (c-x.l) / (x.h-x.l).replace(0, np.nan)
+        volume = x.v.shift().rolling(24).sum()
+        pressure = (position*x.v).shift().rolling(24).sum() / volume.replace(0, np.nan)
+        raw = (pressure > .55) & (c > x.h.shift().rolling(s.slow).max())
+    else:
+        raise ValueError("Unknown slow study")
+    # Count from past raw events only. A gap resets the entire lookback.
+    spacing = s.fast + 6
+    lookback = s.slow + (12 if s.family == "swing_reclaim" else 1)
+    warmed = pd.Series(np.arange(len(x)) >= lookback + spacing, index=x.index)
+    return warmed & raw & (raw.shift().rolling(spacing).max() == 0)
+
+
 def targets(x,s):
     c=x.c
     f,n,k=s.fast,s.slow,s.level
     out=pd.Series(0.,index=x.index)
     if s.family in ("cash","hold"):
         return out+(s.family=="hold")
+    if s.family in SLOW_HOURS:
+        return slow_event(x, s).rolling(f, min_periods=1).max()
     if s.family == "shock_follow":
         # Caporale & Plastun, CESifo 2019: our UTC adaptation of abnormal daily returns.
         prior = c.pct_change(fill_method=None).shift(24).rolling(n).std()

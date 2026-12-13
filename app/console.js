@@ -32,9 +32,24 @@ function ShortPanel({data:x}){
   {closed.length>0&&<Box title="Completed short trials"><Grid heads={heads} rows={rows(closed)}/></Box>}
  </>;
 }
+function SlowSpot({d}){
+ const studies=(d.accounts||[]).filter(a=>a.id.startsWith("diagnostic/swing_")).sort((a,b)=>a.spec.fast-b.spec.fast);
+ if(!studies.length)return null;
+ const percent=n=>n==null?"—":(100*n).toFixed(3)+"%";
+ const rows=studies.map(a=>{
+   const m=a.metrics||{};
+   const state=a.role==="diagnostic_done"?"Finished":a.halted?"Exiting":a.eth*(d.book?.bid||0)>=d.rules?.min_notional?"Holding":m.observed_minutes?"Watching":"Starting";
+   return [a.spec.family.replace("swing_",""),a.spec.fast+" h",state,F(m.closes),F(m.fees),F(m.pnl),percent(m.net_return),percent(m.drawdown),d.slow_validation?.[a.id]||"—"];
+ });
+ return <Box title="Longer holds · ETH/USDT" extra="Paper diagnostics">
+   <p className="notice">Each study starts with 10,000 virtual USDT. Net P&amp;L includes fees and open positions. Historical validation is separate. These accounts cannot be promoted.</p>
+   <Grid heads={["Rule","Target hold","State","Closed","Fees · USDT","Net P&L · USDT","Net","Max DD","Validation"]} rows={rows}/>
+ </Box>;
+}
 function Sandbox({d}){
  const [short,setShort]=useState(false);
  return <>
+  <SlowSpot d={d}/>
   <div className="filters"><button type="button" aria-pressed={!short} className={short?"link":"action"} onClick={()=>setShort(false)}>Long · {d.forward?.active?.length??"—"}</button>
    <button type="button" aria-pressed={short} className={short?"action":"link"} onClick={()=>setShort(true)}>Synthetic short · {d.shorts?.active?.length??"—"}</button></div>
   {short?<ShortPanel data={d.shorts}/>:<Forward data={d.forward}/>}
@@ -121,7 +136,7 @@ export default function Console({initial}){
  {view==="Overview"&&<><div className="tiles"><Tile title="Hypotheses tested" value={F(cs.tested)} detail="Completed validation"/><Tile title="Active strategies" value={F(cs.active)} detail={F(cs.references)+" reference portfolios"}/><Tile title="Rejected" value={F(cs.rejected)} detail="Validation gate"/><Tile title="Virtual fills" value={F(cs.fills)} detail="Persisted executions"/></div>
  <div className="panels"><Box title="ETH/USDT" extra={market?"Live market":"Recorded market"} wide><Chart series={marketSeries}/></Box><Box title="Research status"><dl><div><dt>Worker</dt><dd>{status}</dd></div><div><dt>Champion</dt><dd>{a.find(x=>x.role==="champion")?.id||"Unassigned"}</dd></div><div><dt>Last heartbeat</dt><dd>{time(d.heartbeat?.t)} UTC</dd></div><div><dt>Spend this month</dt><dd>{d.budget?.actual?("$"+F(d.budget.actual.usd)):"Unavailable"}</dd></div><div><dt>Monthly budget</dt><dd>$30</dd></div></dl></Box></div>{d.forward&&<div className="notice"><button className="link" onClick={()=>go("Forward Sandbox")}>Forward Sandbox · {d.forward.active.length} long · {d.shorts?.active?.length??"—"} synthetic short</button> · Separate from qualified strategies · {stamp(d.forward.book)}</div>}<Box title="Paper portfolios" extra="10,000 USDT initial balance each">{portfolio()}</Box></>}
  {view==="Live Market"&&<><div className="tiles"><Tile title="Bid · USDT" value={F(book.bid)} detail={time(book.t)+" UTC"}/><Tile title="Ask · USDT" value={F(book.ask)} detail="Best observed ask"/><Tile title="Spread · USDT" value={F(book.ask?book.ask-book.bid:null)} detail="Top of book"/><Tile title="Source" value={market?"Live":"Recorded"} detail="Binance Spot"/></div><Box title="Closed candles" extra={<><select aria-label="Candle interval" value={interval} onChange={e=>setIntervalChoice(e.target.value)}>{["1m","5m","15m","30m","1h","4h","1d"].map(v=><option key={v}>{v}</option>)}</select> <select aria-label="Candle count" value={tf} onChange={e=>setTf(+e.target.value)}><option value="24">24 bars</option><option value="72">72 bars</option><option value="168">168 bars</option></select></>}><Chart series={[{name:"ETH/USDT · "+interval,points:marketFrame.map(x=>[x.t,x.c])}]}/></Box><Box title="Order book"><Grid heads={["Bid price","Bid · ETH","Ask price","Ask · ETH"]} rows={(d.depth?.[0]||[]).map((b,i)=>[F(b[0]),F(b[1]),F(d.depth[1]?.[i]?.[0]),F(d.depth[1]?.[i]?.[1])])}/></Box></>}
- {["Strategy Leaderboard","Paper Trading"].includes(view)&&<><div className="filters"><input placeholder="Find strategy" value={q} onChange={e=>search(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value)}>{["all","reference","challenger","champion","winding_down","retired"].map(v=><option key={v}>{v}</option>)}</select></div><Box title="Comparative equity" extra="USDT"><Chart series={accounts.map(x=>({name:x.id,points:x.curve}))}/></Box><Box title="Portfolios">{portfolio()}</Box></>}
+ {["Strategy Leaderboard","Paper Trading"].includes(view)&&<><div className="filters"><input placeholder="Find strategy" value={q} onChange={e=>search(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value)}>{["all","reference","challenger","champion","winding_down","retired","diagnostic","diagnostic_done"].map(v=><option key={v}>{v}</option>)}</select></div><Box title="Comparative equity" extra="USDT"><Chart series={accounts.map(x=>({name:x.id,points:x.curve}))}/></Box><Box title="Portfolios">{portfolio()}</Box></>}
  {["Strategy Factory","Backtesting"].includes(view)&&<><div className="filters"><input placeholder="Filter by version or stage" value={q} onChange={e=>search(e.target.value)}/></div><Box title={view==="Backtesting"?"Historical evaluations":"Hypothesis register"}>{expGrid(ex.filter(x=>(x.version+" "+x.stage).includes(q)))}</Box><Box title="Independent control windows"><Grid heads={["From","Until","Frozen","Consumed"]} rows={(d.holdouts||[]).map(x=>[stamp(x.start_t),stamp(x.end_t),stamp(x.sealed),x.used?"Yes":"Pending"])} empty="No cohort has qualified for an independent control window"/></Box></>}
  {view==="Live Trades"&&<><Box title="Virtual executions"><Grid heads={["Time UTC","Version","Side","Price","ETH","Fee · USDT","Reason"]} rows={(d.trades||[]).map(x=>[stamp(x.t),x.version,x.side,F(x.price),x.qty,F(x.fee),x.reason])}/></Box><Box title="Decision log"><Grid heads={["Time UTC","Version","Target","Status","Reason"]} rows={(d.signals||[]).map(x=>[time(x.t),x.version,pct(x.target),x.status,x.reason])}/></Box></>}
  {view==="Evolution History"&&<Box title="Research events">{events(ev.filter(x=>["generation","champion","admission","disqualification","startup"].includes(x.kind)))}</Box>}

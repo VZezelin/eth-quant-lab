@@ -199,7 +199,7 @@ def test_bulk_screen_uses_distinct_parameters_and_charges_next_open_turnover():
 
 
 def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
-    from ethlab.research import STUDIES, evaluate
+    from ethlab.research import SLOW_STUDIES, evaluate
     day = START + 4 * 365 * DAY
     db = Store("sqlite:///:memory:")
     setup(db, day)
@@ -212,8 +212,8 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day, rules, bulk=True)
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
-    assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 96 + 20
+    assert len(rows) == 1 and rows[0]["version"] == SLOW_STUDIES[0].id
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 96 + 20 + 3
     db.close()
 
 

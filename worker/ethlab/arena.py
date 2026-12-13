@@ -4,23 +4,23 @@ from .config import DAY,MINUTE,SEED_CASH
 from .db import enc
 from .execution import Account,fill,plan,stats
 from .market import df
-from .research import BASE,FLOW_STUDIES,HOUR,WARM,causal
+from .research import BASE,FLOW_STUDIES,SLOW_STUDIES,HOUR,WARM,causal
 from .flow import event
-from .strategy import Spec
+from .strategy import SLOW_HOURS, Spec, slow_event
 
-DIAGNOSTICS = {"wick_transfer-4775157e13c0", "thin_retest-e1f0f03eea13"}
+DIAGNOSTICS = {"wick_transfer-4775157e13c0", "thin_retest-e1f0f03eea13"} | {s.id for s in SLOW_STUDIES}
 
 def start_diagnostics(db,t):
     """One prospective execution observation per frozen spec, including across restarts."""
     opened=(t//HOUR+1)*HOUR
     with db.tx():
-        for spec in FLOW_STUDIES:
+        for spec in FLOW_STUDIES + SLOW_STUDIES:
             if spec.id not in DIAGNOSTICS: continue
             ident="diagnostic/"+spec.id
             db.sql("INSERT INTO versions VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
                    (ident,t,enc(spec.payload()),spec.id,"execution_diagnostic"))
             db.sql("INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
-                   (ident,"diagnostic",opened,enc(Account().__dict__)))
+                   (ident,"diagnostic",t if spec.family in SLOW_HOURS else opened,enc(Account().__dict__)))
     diagnostic_report(db,t)
 
 def diagnostic_report(db,t):
@@ -44,9 +44,13 @@ def diagnostic_target(db,row,s,a,bars,latest,t,mid,r):
     invested=a.qty*mid>=r.min_notional
     if a.last_signal==latest: return float(invested)
     key="expiry/"+row["id"]
-    if latest>=row["opened"] and 0<=t-latest-HOUR<=2*MINUTE:
+    slow = s.family in SLOW_HOURS
+    # A slow study marks cash from registration and can only act on a later close.
+    eligible = latest+HOUR>row["opened"] if slow else latest>=row["opened"]
+    if eligible and 0<=t-latest-HOUR<=2*MINUTE:
         tail=bars.iloc[bars.t.diff().ne(HOUR).to_numpy().nonzero()[0][-1]:]
-        if bool(event(tail,s.family).iloc[-1]):
+        trigger = slow_event(tail,s) if slow else event(tail,s.family)
+        if bool(trigger.iloc[-1]):
             db.set(key,latest+s.fast*HOUR)
             return 1.
     return float(invested and latest<db.get(key,0))

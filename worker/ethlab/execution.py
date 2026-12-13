@@ -2,6 +2,7 @@ import math
 from dataclasses import asdict,dataclass
 import numpy as np
 from .config import DAY,SEED_CASH
+from .strategy import SLOW_HOURS
 
 @dataclass
 class Account:
@@ -40,6 +41,10 @@ def step_floor(q,step):
 def plan(a,target,mid,t,s,reason,r):
     value=a.equity(mid)
     delta=value*target/mid-a.qty
+    # A slow study enters once. Price dips do not create additional buys.
+    # Reductions and risk exits retain the normal execution path.
+    if delta>0 and a.qty*mid>=r.min_notional and s.family in SLOW_HOURS:
+        return None
     minimum=r.min_notional if target==0 else max(r.min_notional,value*.007)
     if abs(delta)*mid<minimum:
         return None

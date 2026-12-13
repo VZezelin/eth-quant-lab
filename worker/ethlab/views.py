@@ -3,6 +3,18 @@ from datetime import datetime,timezone
 from .config import DAY,MINUTE,FRAMES,Rules
 from .db import enc,now_ms
 from .arena import portfolio_metrics
+from .research import SLOW_STUDIES
+
+def slow_validation(db):
+    """Keep the three decisions visible even after they leave the latest 100 experiments."""
+    decisions = {}
+    for spec in SLOW_STUDIES:
+        result = db.val("SELECT result FROM experiments WHERE version=? AND stage='validation' "
+                        "ORDER BY ts DESC LIMIT 1", (spec.id,))
+        decisions["diagnostic/"+spec.id] = (
+            "queued" if result is None else "passed" if json.loads(result)["passed"] else "rejected"
+        )
+    return decisions
 
 def snapshot(db,t=None):
     t=now_ms() if t is None else t
@@ -24,7 +36,8 @@ def snapshot(db,t=None):
             "seed":db.get("seed"),"depth":json.loads(db.val("SELECT levels FROM books ORDER BY t DESC LIMIT 1") or "[]"),
             "versions":{v["id"]:{**v,"spec":json.loads(v["spec"])} for v in db.rows("SELECT id,created,method,parent,spec FROM versions ORDER BY created DESC LIMIT 180")},
             "gap_reconciliation":db.rows("SELECT status,count(*) AS ranges,sum(found) AS recovered FROM gaps GROUP BY status"),
-            "accounts":accounts,"experiments":ex,"archives":loaded,"kill":db.get("kill",False),"rules":cfg,
+            "accounts":accounts,"slow_validation":slow_validation(db),
+            "experiments":ex,"archives":loaded,"kill":db.get("kill",False),"rules":cfg,
             "trades":db.rows("SELECT * FROM fills ORDER BY t DESC LIMIT 160"),
             "signals":db.rows("SELECT * FROM signals ORDER BY t DESC LIMIT 100"),
             "events":db.rows("SELECT t,kind,message FROM events ORDER BY t DESC LIMIT 100"),

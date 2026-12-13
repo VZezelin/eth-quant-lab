@@ -58,7 +58,7 @@ def test_prospective_only_latency_restart_and_reporting(db,capsys):
     tick(db,t)
     assert state(db)["pending"]["side"]==1
     start_diagnostics(db,t)
-    assert db.val("SELECT count(*) FROM accounts WHERE role='diagnostic'")==len(DIAGNOSTICS)==2
+    assert db.val("SELECT count(*) FROM accounts WHERE role='diagnostic'")==len(DIAGNOSTICS)==5
     assert db.val("SELECT opened FROM accounts WHERE id=?",(IDENT,))==OPEN
     tick(db,t+499)
     assert not state(db)["qty"]

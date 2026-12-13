@@ -53,8 +53,12 @@ def execute(a,q,t,r,entry,signal,reason):
     cap = min(a["cap"],r.max_position)
     wanted = a["balance"]*cap/q["ask"] if entry else a["qty"]
     qty = step_floor(min(wanted,size*r.participation,r.max_qty),r.step)
-    if not entry and 0<qty<a["qty"] and (a["qty"]-qty)*px<r.min_notional:
-        # Never silently write off a residual liability.
+    # Use the same half-step tolerance as the final settlement below. A sum
+    # of previous partial covers can leave 35 lots stored as 35.0000000000006.
+    remainder = a["qty"] - qty
+    if not entry and qty>0 and remainder>=r.step/2 and (
+            remainder<r.min_qty or remainder*px<r.min_notional):
+        # Preserve a tradable residual on a real partial cover.
         qty=step_floor(max(0.,a["qty"]-max(r.min_qty,r.min_notional/px)-r.step),r.step)
     if qty<r.min_qty or qty*px<r.min_notional*(1.1 if entry else 1):
         return

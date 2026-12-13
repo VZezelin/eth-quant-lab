@@ -92,3 +92,30 @@ def test_post_boot_no_phantom_entry_or_ledger_overlap():
     assert not db.val("SELECT count(*) FROM fills")
     assert db.get(shorts.KEY+"/survey")["tested"]==96
     db.close()
+
+
+@pytest.mark.parametrize("qty", [0.0035000000000000586, 0.003500000000000031, 0.0036000000000000476])
+def test_cover_roundoff_after_partial_fills(qty):
+    a = shorts.slot(0, T, 1480, R)
+    a.update(qty=qty, opening=1480., before=10000., before_qty=qty, entered=T)
+    q = book(T+10000, 1473.55)
+    fill = shorts.execute(a, q, q["t"], R, False, T, "price_or_time")
+    assert fill["qty"] == pytest.approx(qty)
+    assert fill["pnl"] == pytest.approx((1480.-fill["price"])*qty-fill["fee"])
+    assert a["qty"] == 0 and a["closes"] == 1
+    assert shorts.execute(a, q, q["t"], R, False, T, "price_or_time") is None
+    assert a["closes"] == 1
+
+
+def test_cover_preserves_liquidity_and_real_minimum():
+    a = shorts.slot(0, T, 1480, R)
+    a.update(qty=.01, opening=1480., before=10000., before_qty=.01, entered=T)
+    q = book(T+10000, 1473.55)
+    assert not shorts.execute(a, dict(q, aq=.1), q["t"], R, False, T, "exit")
+    assert a["qty"] == .01 and not a["closes"]
+    fill = shorts.execute(a, dict(q, aq=.7), q["t"], R, False, T, "exit")
+    assert fill["pnl"] is None and fill["qty"] <= .7 * R.participation
+    assert a["qty"]*fill["price"] >= R.min_notional
+    assert not shorts.execute(a, book(T+20000, 1000), T+20000, R, False, T, "exit")
+    assert shorts.execute(a, q, q["t"], R, False, T, "exit")["pnl"] is not None
+    assert not a["qty"] and a["closes"] == 1
