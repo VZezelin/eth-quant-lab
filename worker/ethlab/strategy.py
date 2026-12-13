@@ -39,6 +39,18 @@ class Spec:
         data={"engine":1,**self.payload()}
         return self.family+"-"+hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()[:12]
 
+def rule_key(spec):
+    """Group identical trading rules without changing stored IDs or old trial counts."""
+    params = spec.payload()
+    if spec.family in ("ema", "sma", "macd", "donchian", "fibonacci"):
+        params.pop("level")
+    if spec.family in ("bollinger", "momentum", "imbalance") and spec.gate not in ("trend", "quiet"):
+        params.pop("fast")
+    if spec.family in ("atr", "adx", "rsi", "grid", "imbalance") and spec.gate in ("none", "quiet"):
+        params.pop("slow")
+    return json.dumps(params, sort_keys=True)
+
+
 def common(x,n):
     c=x.c
     p=c.shift()

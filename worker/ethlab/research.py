@@ -9,7 +9,7 @@ from .db import enc,now_ms
 from .execution import Account,simulate
 from .market import history
 from .flow import HORIZONS, SHORT_HORIZONS, DEVELOPMENT
-from .strategy import COMBINATIONS, Spec, candidates, context, targets, fit_model
+from .strategy import COMBINATIONS, Spec, candidates, context, targets, fit_model, rule_key
 
 HOUR=60*MINUTE
 WARM=192
@@ -168,6 +168,9 @@ def setup(db,t):
         external_count += 3 * len(SHORT_STUDIES)
         # Frozen Aroon clock screen: one spot and two matched USD-M directions.
         external_count += 3
+        # inventory-v1, short-horizon-v1 and net-hurdle-v1. Each frozen
+        # signal was screened on spot and in both USD-M directions.
+        external_count += 3 * (4 + 4 + 1)
         if db.get("outside_trials", 0) < external_count:
             db.set("outside_trials", external_count)
         if not db.get("intraday_search_configured"):
@@ -186,6 +189,23 @@ def setup(db,t):
         account(db,s,"reference",t)
     from .bookstudy import reserve
     reserve(db,t)
+
+def distinct_trials(db, proposals, count):
+    """Retain proposal priority and consult only identities, never validation returns."""
+    rows = db.rows("SELECT spec FROM versions WHERE id IN "
+                   "(SELECT version FROM experiments WHERE stage='validation')")
+    seen = {rule_key(Spec(**json.loads(row["spec"]))) for row in rows}
+    chosen = []
+    for payload, method, parent in proposals:
+        key = rule_key(Spec(**payload))
+        if key in seen:
+            continue
+        chosen.append((payload, method, parent))
+        seen.add(key)
+        if len(chosen) == count:
+            break
+    return chosen
+
 
 def evaluate(db,t,r,*,bulk=False):
     start_cpu=time.process_time()
@@ -237,7 +257,12 @@ def evaluate(db,t,r,*,bulk=False):
     ml_ok=bool(db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(BASE[2].id,))) and len(prior)>=24
     # Persist the whole candidate list before running any trials, including after restarts.
     if saved is None:
-        saved=[(s.payload(),method,parent) for s,method,parent in candidates(stable_seed(batch),prior,train,count,ml_ok,train.imb.notna().mean()>.97)]
+        def draws(key):
+            for spec, method, parent in candidates(stable_seed(key), prior, train, count, ml_ok,
+                                                    train.imb.notna().mean() > .97):
+                yield spec.payload(), method, parent
+
+        saved = list(draws(batch))
         if batch.startswith("bulk-"):
             from .screen import bounded_screen
             best, summary = bounded_screen(db,train,stable_seed(batch),r,4)
@@ -251,9 +276,18 @@ def evaluate(db,t,r,*,bulk=False):
                 flow_slots = 1
             ranked = flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
             # Keep the family exploration slot when the screen supplies finalists.
-            saved = (ranked + saved[-1:] + saved[:-1])[:count]
+            saved = ranked + saved[-1:] + saved[:-1]
         if batch.startswith("combo1-"):
             saved = [(Spec(family).payload(), "combination_pilot", None) for family in COMBINATIONS[:count]]
+        # Only consume fallback draws when a duplicate would waste a slot.
+        # Do this once, before the immutable manifest is saved.
+        def proposals(initial):
+            yield from initial
+            if not pilot:
+                for retry in range(3):
+                    yield from draws(f"{batch}/refill/{retry}")
+
+        saved = distinct_trials(db, proposals(saved), count)
         with db.tx():
             if batch.startswith("bulk-"):
                 db.set("screen/"+batch,summary)

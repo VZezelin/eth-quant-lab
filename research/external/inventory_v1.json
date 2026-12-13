@@ -1,0 +1,947 @@
+{
+  "protocol": "inventory-v1",
+  "new_trials": 12,
+  "trial_floor": 51693,
+  "periods": [
+    {
+      "year": 2024,
+      "months": 12,
+      "archives": {
+        "spot-2024-01.zip": "1fdb3a8fa6b77ef30ef17ed4b71b184172ef1f812d83bd0f50bbd08e71a92057",
+        "klines-2024-01.zip": "2f3d1a6d9292f13b1d6cf86716cbda5b3f6119a310daed1dde5ee3d0d71e2fab",
+        "markPriceKlines-2024-01.zip": "69cbd7f53ebf1ce8f7a10181830a931e08e843d7ce0060e9f173f932f3b7510a",
+        "fundingRate-2024-01.zip": "5a71469b0b363886df904e784dddefc484dd943334b1fb7454713ce4ed715a4b",
+        "spot-2024-02.zip": "f080ff288b2f7e85e78c5370a8a3258b93f85531ff96b4131c1b7889649a8ba4",
+        "klines-2024-02.zip": "bde9a1b0824b212ef6cea97065543fda0fc57c33479709d34e5db995fc79af01",
+        "markPriceKlines-2024-02.zip": "365bf9687593496872696454674a4a73183112bddcd1c894b000f6a66943a9db",
+        "fundingRate-2024-02.zip": "915fad950c48935f3875d88992b8d78290bc8a6fada44408e3ed14aef9a56670",
+        "spot-2024-03.zip": "4eb16ab0c5db15e5e0d77827f5c19c215c7ce601a5501d9563b75bda7602f46e",
+        "klines-2024-03.zip": "24af0ecf9db1953e8c83e94823f4aae368ff70ba54106ef121c204cb046f9e41",
+        "markPriceKlines-2024-03.zip": "2e04fe5bc9bfba00ae5d5bf74cccd2cc74c86a64923600715f309a1f20ff316c",
+        "fundingRate-2024-03.zip": "e9c1d0f3e7e3b493277c7f826afb223482d56bdc7611144d398ac10e47307907",
+        "spot-2024-04.zip": "8b710fad720ae0bc75eaded37b3add95ca49122ae398f3f6e33e57e864da781e",
+        "klines-2024-04.zip": "290b594fa46ef95ab9c1486e2640ce2d1894eecd4d71b79bcd30d6632ca75b9f",
+        "markPriceKlines-2024-04.zip": "ebbab0cd75059cd87171febce99b34bd9cb78d7d1ae0db76f50a8dcba4726eb7",
+        "fundingRate-2024-04.zip": "b54c9f05af116ccd921b32b25960ae26954c4983992d44f2390bf1de08b2c724",
+        "spot-2024-05.zip": "0307d64f0d9ae6ff4001442a014d7b02dcbc5a003dcc36ba139f1c9695996b51",
+        "klines-2024-05.zip": "a9b42949325fd4f236c7c88b63f35d94910109218ce2db80b8e29f7a2b2d623b",
+        "markPriceKlines-2024-05.zip": "51739079dcec6b65dfc3b108f1f6d009a8e92a3ee60425dd8384e7604974a7be",
+        "fundingRate-2024-05.zip": "8350ab4d61b12ec61539611e30809039f54814213bc4c937609360b1ff28b5e0",
+        "spot-2024-06.zip": "59ee6920bd72d93d1130c89711c93ea192bbfd5f82b548dcb0448f66450f6a06",
+        "klines-2024-06.zip": "479dced4a591035987e084dc8a5e5f3f1f2593704c0aeecdebc20c89b35c1d98",
+        "markPriceKlines-2024-06.zip": "e16d550e6995d44bb5820218e1a817012be1495790c1f5074e31d681f13c2cf0",
+        "fundingRate-2024-06.zip": "def13f4a478c28b0111fb24c57f95fcee80e71982ed74f12e465d20d328e2275",
+        "spot-2024-07.zip": "83181cfcc1f1e32a542e2c220cbd58acd1c550cc64ad1e2c414e47088266aa7c",
+        "klines-2024-07.zip": "8cc8d8b6ef13fa0393f53690e5d569afb8a50488e4d7852e20ac22d7bcf17cf5",
+        "markPriceKlines-2024-07.zip": "7f296e401087e50f3156779ad25a67e29b138cf35aa8afc89971e0862b42011e",
+        "fundingRate-2024-07.zip": "9d236281ab6430250ad2b472cbbf03812a40aed42e73c8339fc6be55a2417a82",
+        "spot-2024-08.zip": "d908255a48978f6acb769c4b856a3307c58a8c19dbf2b3b7f10067245d5e8b89",
+        "klines-2024-08.zip": "00eddbb3297515be14426119f07468846cd04dc527dbc19834dd45294740a67c",
+        "markPriceKlines-2024-08.zip": "81050d8e794a6c82a728a2ef1aeeea825ded69960aa905742796c5244eb7febe",
+        "fundingRate-2024-08.zip": "e17684bc761924eb5e1912c52cfa997eddeb99da303e68e28f6f37369f672b9d",
+        "spot-2024-09.zip": "bfbdda97d03abac469199120ec3c2f1305e2d5947e9155ff84dbeafe33cd4a67",
+        "klines-2024-09.zip": "37bea2dbe4281fbcaa45a849b6eed4393713b7236c5cb35cff63876e96df5677",
+        "markPriceKlines-2024-09.zip": "5c98619433ccccb9484dbe9e278dac80b40944f63440941ca60142f4efa415b2",
+        "fundingRate-2024-09.zip": "ffb6e7441053137cb7ca81cc83bcdd996612f7dbb15aa2e168a7ee521f8cbbca",
+        "spot-2024-10.zip": "cbb13664485b6c9a6365da7ae23299b722ab5926a6aed516add486ef501883bc",
+        "klines-2024-10.zip": "b4cda93568426a315e1de2fc7ca0ffb56586495680b233ffd7ce6bec11d18713",
+        "markPriceKlines-2024-10.zip": "b9a714d6dfbf51f58b0fd8d0124929b05c59a57fb607b04ea383b6262650e85d",
+        "fundingRate-2024-10.zip": "2124978c335473a5d9c0f0e9f238193d56c21ac7e250e065a36e9d1201beb049",
+        "spot-2024-11.zip": "29cd30419b86d5dff5467a7a81d43e492aaaeb3669db216ab8badaad5fe610ec",
+        "klines-2024-11.zip": "3e8286eb77062f7c1047ee32aa1ce98dbf42f8e8029acebe38cc1bdd33967c63",
+        "markPriceKlines-2024-11.zip": "3c0cf3885dce26b780090fdf7d6b7573648ba3c33fc17ad6bd20df7226e4ebf3",
+        "fundingRate-2024-11.zip": "636a4c7c86445c2774b4eae8598c480fcbc57de7dde5d40f6937c7fac510797c",
+        "spot-2024-12.zip": "84312b7dc2b5c903853c78d94f587ef1d24b7960d7bd95f5bfe3afc3db006203",
+        "klines-2024-12.zip": "330397f0cfd0dc62253ce6cf61ec142714fe65592a9f8447e4b88ca428bb4c9c",
+        "markPriceKlines-2024-12.zip": "513d90cb75666a93355d4c6f32928285df9be1c90b34233994e3a66c8c082074",
+        "fundingRate-2024-12.zip": "11a0847e8aacb32eeb725611fda4fe6a8419c03eb0c16e14dfc3b9287e78ecc9"
+      },
+      "zero_trade_hours": [
+        1730145600000
+      ],
+      "benchmarks": {
+        "cash": {
+          "net_return": 0.0,
+          "drawdown": 0.0,
+          "closes": 0,
+          "fees": 0,
+          "execution_cost_usdt": 0.0,
+          "gross_same_fills": 0.0,
+          "max_closes_30d": 0,
+          "open_at_end": false
+        },
+        "hold": {
+          "net_return": 0.4467635207780001,
+          "drawdown": 0.46654989759735244,
+          "closes": 0,
+          "fees": 9.989982220000002,
+          "execution_cost_usdt": 14.497862220001815,
+          "gross_same_fills": 0.4482133070000003,
+          "max_closes_30d": 0,
+          "open_at_end": true
+        }
+      },
+      "rules": {
+        "cash_pressure": {
+          "events": 105,
+          "spot": {
+            "net_return": 0.06223096994799926,
+            "drawdown": 0.05109084304874867,
+            "closes": 42,
+            "fees": 295.12624052,
+            "execution_cost_usdt": 428.44225251999944,
+            "gross_same_fills": 0.1050751951999992,
+            "max_closes_30d": 8,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": 0.032751058221800466,
+            "drawdown": 0.061199046567245396,
+            "closes": 42,
+            "fees": 436.59871978200005,
+            "execution_cost_usdt": 699.1082137819988,
+            "gross_same_fills": 0.10266187960000034,
+            "max_closes_30d": 8,
+            "open_at_end": false
+          },
+          "spot_lower": -0.054368184443728054,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": 1.4116,
+            "dd_pct": 1.662,
+            "closed": 42,
+            "funding_usdt": -18.665,
+            "quarters": [
+              {
+                "net_pct": -0.4631,
+                "dd_pct": 1.2721,
+                "closed": 10,
+                "funding_usdt": -4.068
+              },
+              {
+                "net_pct": -0.5294,
+                "dd_pct": 1.4191,
+                "closed": 9,
+                "funding_usdt": -3.409
+              },
+              {
+                "net_pct": 0.3792,
+                "dd_pct": 0.9653,
+                "closed": 10,
+                "funding_usdt": -1.375
+              },
+              {
+                "net_pct": 1.8073,
+                "dd_pct": 0.89,
+                "closed": 14,
+                "funding_usdt": -9.777
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -4.1322,
+            "dd_pct": 5.0969,
+            "closed": 42,
+            "funding_usdt": 18.371,
+            "quarters": [
+              {
+                "net_pct": -0.1968,
+                "dd_pct": 0.8006,
+                "closed": 10,
+                "funding_usdt": 4.082
+              },
+              {
+                "net_pct": -0.0727,
+                "dd_pct": 1.3457,
+                "closed": 9,
+                "funding_usdt": 3.402
+              },
+              {
+                "net_pct": -1.0392,
+                "dd_pct": 1.5411,
+                "closed": 10,
+                "funding_usdt": 1.375
+              },
+              {
+                "net_pct": -2.7095,
+                "dd_pct": 3.2259,
+                "closed": 14,
+                "funding_usdt": 9.558
+              }
+            ]
+          }
+        },
+        "pinned_sellers": {
+          "events": 10,
+          "spot": {
+            "net_return": -0.006595973409999734,
+            "drawdown": 0.032721489343762844,
+            "closes": 9,
+            "fees": 63.10166610000001,
+            "execution_cost_usdt": 91.61896709999951,
+            "gross_same_fills": 0.002565923300000217,
+            "max_closes_30d": 3,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": -0.012566845260900128,
+            "drawdown": 0.03467174510970106,
+            "closes": 9,
+            "fees": 94.39589460900001,
+            "execution_cost_usdt": 151.14076260899876,
+            "gross_same_fills": 0.0025472309999997472,
+            "max_closes_30d": 3,
+            "open_at_end": false
+          },
+          "spot_lower": -0.05986254474674593,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": -0.2223,
+            "dd_pct": 1.1478,
+            "closed": 9,
+            "funding_usdt": -2.255,
+            "quarters": [
+              {
+                "net_pct": 0.0,
+                "dd_pct": 0.0,
+                "closed": 0,
+                "funding_usdt": 0.0
+              },
+              {
+                "net_pct": -0.2295,
+                "dd_pct": 0.2631,
+                "closed": 1,
+                "funding_usdt": -0.271
+              },
+              {
+                "net_pct": -0.3099,
+                "dd_pct": 1.1481,
+                "closed": 4,
+                "funding_usdt": -0.406
+              },
+              {
+                "net_pct": 0.3178,
+                "dd_pct": 0.388,
+                "closed": 4,
+                "funding_usdt": -1.589
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -0.3786,
+            "dd_pct": 1.105,
+            "closed": 9,
+            "funding_usdt": 2.253,
+            "quarters": [
+              {
+                "net_pct": 0.0,
+                "dd_pct": 0.0,
+                "closed": 0,
+                "funding_usdt": 0.0
+              },
+              {
+                "net_pct": 0.1644,
+                "dd_pct": 0.1318,
+                "closed": 1,
+                "funding_usdt": 0.271
+              },
+              {
+                "net_pct": 0.0395,
+                "dd_pct": 0.7747,
+                "closed": 4,
+                "funding_usdt": 0.404
+              },
+              {
+                "net_pct": -0.5833,
+                "dd_pct": 0.8151,
+                "closed": 4,
+                "funding_usdt": 1.577
+              }
+            ]
+          }
+        },
+        "inventory_exit": {
+          "events": 236,
+          "spot": {
+            "net_return": 0.06361630875570046,
+            "drawdown": 0.11753419256678288,
+            "closes": 82,
+            "fees": 597.0369714430001,
+            "execution_cost_usdt": 866.739934442998,
+            "gross_same_fills": 0.15029030220000025,
+            "max_closes_30d": 11,
+            "open_at_end": true
+          },
+          "stress": {
+            "net_return": 0.005502952923050808,
+            "drawdown": 0.12943432672612232,
+            "closes": 82,
+            "fees": 871.0192057695001,
+            "execution_cost_usdt": 1394.6190507695019,
+            "gross_same_fills": 0.144964858000001,
+            "max_closes_30d": 11,
+            "open_at_end": true
+          },
+          "spot_lower": -0.14771316324451897,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": 1.1903,
+            "dd_pct": 3.6856,
+            "closed": 83,
+            "funding_usdt": -68.412,
+            "quarters": [
+              {
+                "net_pct": 0.808,
+                "dd_pct": 2.8585,
+                "closed": 21,
+                "funding_usdt": -26.588
+              },
+              {
+                "net_pct": -0.8765,
+                "dd_pct": 2.9257,
+                "closed": 21,
+                "funding_usdt": -13.372
+              },
+              {
+                "net_pct": -0.1034,
+                "dd_pct": 1.9246,
+                "closed": 18,
+                "funding_usdt": -5.107
+              },
+              {
+                "net_pct": 1.4086,
+                "dd_pct": 2.0493,
+                "closed": 24,
+                "funding_usdt": -22.639
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -6.6565,
+            "dd_pct": 7.2775,
+            "closed": 83,
+            "funding_usdt": 66.113,
+            "quarters": [
+              {
+                "net_pct": -2.2094,
+                "dd_pct": 3.0108,
+                "closed": 21,
+                "funding_usdt": 25.991
+              },
+              {
+                "net_pct": -0.5915,
+                "dd_pct": 3.0733,
+                "closed": 21,
+                "funding_usdt": 13.568
+              },
+              {
+                "net_pct": -1.1029,
+                "dd_pct": 1.7931,
+                "closed": 18,
+                "funding_usdt": 5.061
+              },
+              {
+                "net_pct": -3.0113,
+                "dd_pct": 3.8646,
+                "closed": 24,
+                "funding_usdt": 22.11
+              }
+            ]
+          }
+        },
+        "basis_repair": {
+          "events": 10,
+          "spot": {
+            "net_return": -0.014878585304100134,
+            "drawdown": 0.030429188120219663,
+            "closes": 10,
+            "fees": 69.97812004100001,
+            "execution_cost_usdt": 101.58305604099853,
+            "gross_same_fills": -0.004720279700000281,
+            "max_closes_30d": 4,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": -0.021444701665200072,
+            "drawdown": 0.03503310852140684,
+            "closes": 10,
+            "fees": 104.64834865200001,
+            "execution_cost_usdt": 167.55563065199902,
+            "gross_same_fills": -0.00468913860000017,
+            "max_closes_30d": 4,
+            "open_at_end": false
+          },
+          "spot_lower": -0.05382332242793455,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": -0.475,
+            "dd_pct": 1.0329,
+            "closed": 10,
+            "funding_usdt": -1.693,
+            "quarters": [
+              {
+                "net_pct": 0.1768,
+                "dd_pct": 0.1251,
+                "closed": 1,
+                "funding_usdt": -0.491
+              },
+              {
+                "net_pct": 0.0,
+                "dd_pct": 0.0,
+                "closed": 0,
+                "funding_usdt": 0.0
+              },
+              {
+                "net_pct": -0.2836,
+                "dd_pct": 0.8009,
+                "closed": 6,
+                "funding_usdt": -0.407
+              },
+              {
+                "net_pct": -0.3675,
+                "dd_pct": 0.6661,
+                "closed": 3,
+                "funding_usdt": -0.794
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -0.1859,
+            "dd_pct": 0.9007,
+            "closed": 10,
+            "funding_usdt": 1.696,
+            "quarters": [
+              {
+                "net_pct": -0.2434,
+                "dd_pct": 0.257,
+                "closed": 1,
+                "funding_usdt": 0.491
+              },
+              {
+                "net_pct": 0.0,
+                "dd_pct": 0.0,
+                "closed": 0,
+                "funding_usdt": 0.0
+              },
+              {
+                "net_pct": -0.1114,
+                "dd_pct": 0.9007,
+                "closed": 6,
+                "funding_usdt": 0.408
+              },
+              {
+                "net_pct": 0.1688,
+                "dd_pct": 0.577,
+                "closed": 3,
+                "funding_usdt": 0.8
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "year": 2025,
+      "months": 9,
+      "archives": {
+        "spot-2025-01.zip": "f7350a6f3b51de466a0db52ba890cf296d4faeb6e84811b9606f87ad39ccf3ec",
+        "klines-2025-01.zip": "99928eb8fdc5d565d317b0e9685e07fc5f9487510a39b8675d7374cfdfcbec82",
+        "markPriceKlines-2025-01.zip": "37e4e6a5f4333609e3cc790daf51433be168e9a87339c0428318de823f00b118",
+        "fundingRate-2025-01.zip": "88c95b99d2784a7baac529fe578563d7e05038a1b8a498b2f59bf81b216fee20",
+        "spot-2025-02.zip": "40c2f73850422d47ca7d044959cecc39ff3416f6e3c88f30636da4a01a0b6e31",
+        "klines-2025-02.zip": "d7466620f50bb4048080ece1deab8eb0298274413a3eb2a9f4c728536ab3c647",
+        "markPriceKlines-2025-02.zip": "d965ccd306e4749e5e1a0469b0ed1d80d4197b9cd9f4c2b2669555cf081ac8a1",
+        "fundingRate-2025-02.zip": "9e116dd6754484a19ecc41ced40b8dfa7f62c33d41cdc3317336b1e1f043767f",
+        "spot-2025-03.zip": "dc32ecad498d19f8663633196ec84cbd480595c89aa1ae6062c0fa0b8d9bd11d",
+        "klines-2025-03.zip": "9dbad1e542ff8344fe8610450cf71d5cb98e1af2e8f2d7a31dbe8679ef263535",
+        "markPriceKlines-2025-03.zip": "756e8bb44e3e36ed0073e92427676c6a0399998a4d5c691a8b1ab1eb87f5b47c",
+        "fundingRate-2025-03.zip": "62464a8bfb7ba515628acb76d3e2172d33b88805faa2e701a22537c51a17d139",
+        "spot-2025-04.zip": "73f39799fae1ba4ef291c6785b934a6c817426ef8ef60e1bdf42078efd27893d",
+        "klines-2025-04.zip": "238c691129962d9fe08aaca46ea367f911e62c58a820a8e5ded371bff7f4eec4",
+        "markPriceKlines-2025-04.zip": "8ea8ebfabd20d3cad48ba79c50c9c7de64fe4a366d0b27e8bb447dc6e017357a",
+        "fundingRate-2025-04.zip": "7db62cb5e9f32397dacabb3d571b96397024bda3810bde0799c90f61cb773679",
+        "spot-2025-05.zip": "720a319face496acff79d8e6279b9b03f31495097d555c74daa076cd66421bee",
+        "klines-2025-05.zip": "201829c864a26677ad0b53df5b0491e9eab00e6f48e1a8bf5204dc7d794dd7ea",
+        "markPriceKlines-2025-05.zip": "f04157e9024c129f0ed90ff9ca7b8c50efd84277397625be01ab8677e3ff9bb6",
+        "fundingRate-2025-05.zip": "996aff38f046b50510301532ac5cbdca115afca971c49cb548f50e5d70e18d99",
+        "spot-2025-06.zip": "780788805b48a094886590d939ef45372db2ee053aa5d464f8e135121df2b8eb",
+        "klines-2025-06.zip": "45763ee27ad110703c6f71d9ec80711de151b8211b14ad98cc978c4d5ede82ce",
+        "markPriceKlines-2025-06.zip": "0dc2039c33c37922816c55d0a7865895b0fd44a6e12a95e2632508a5d136b84c",
+        "fundingRate-2025-06.zip": "ae7ca242249ca3df06d1222a0c264fe83b18c4b2c19fe656e864f7d081d5e198",
+        "spot-2025-07.zip": "d5c4c2482004a49b479ff5bfbdb885b25035ace24e5f95edd8057507718df366",
+        "klines-2025-07.zip": "e9c3dcdc09de72386d465800c665169c9bb011f35d350f9ba9bc7b4d7a69876a",
+        "markPriceKlines-2025-07.zip": "8f07b4c0665b73e60d25ef331edd350e28cf63c5bd4be6d157a56bfa2a5a11a8",
+        "fundingRate-2025-07.zip": "5f2d840c5669ca946529c33f6df32433c5d0cd973eb4adfd40459270c460e7f8",
+        "spot-2025-08.zip": "1ebdd24f8e1df5369518b721fdb0bfaaca9892ae71499b82783194573f804cad",
+        "klines-2025-08.zip": "51e3ca163e71691ebb43b55d32698fc5c25506ee2e663a195d8e5863194908c2",
+        "markPriceKlines-2025-08.zip": "bb82a5887e9540f03c1698a6d25e1959fa3d64110ed348bf5b1331a9f7015264",
+        "fundingRate-2025-08.zip": "c3fca21c71afb4962e89f8e3d84afe5832019ed8f570ee7c7c299f2436a28b62",
+        "spot-2025-09.zip": "f83ffff284b408574a4571e83fabc5c641e20edc71818912541cc38ec7e1be43",
+        "klines-2025-09.zip": "9bab9763c1cb2514df907fe6e746405428c6b92cbba12ff987e4820b2a8726f0",
+        "markPriceKlines-2025-09.zip": "d0ada9d948691985825094ba218b995bed68df8ead9fc6b599c24fa556941381",
+        "fundingRate-2025-09.zip": "2fa09df245aadc73cf43f837a72c3009fcd7d10c8c4e3db48b2d1021c331841a"
+      },
+      "zero_trade_hours": [],
+      "benchmarks": {
+        "cash": {
+          "net_return": 0.0,
+          "drawdown": 0.0,
+          "closes": 0,
+          "fees": 0,
+          "execution_cost_usdt": 0.0,
+          "gross_same_fills": 0.0,
+          "max_closes_30d": 0,
+          "open_at_end": false
+        },
+        "hold": {
+          "net_return": 0.2411607589471998,
+          "drawdown": 0.61650021973777,
+          "closes": 0,
+          "fees": 9.988982528000003,
+          "execution_cost_usdt": 14.494097528000651,
+          "gross_same_fills": 0.24261016869999985,
+          "max_closes_30d": 0,
+          "open_at_end": true
+        }
+      },
+      "rules": {
+        "cash_pressure": {
+          "events": 47,
+          "spot": {
+            "net_return": 0.06774289885150009,
+            "drawdown": 0.053861522949636864,
+            "closes": 28,
+            "fees": 201.64770448500002,
+            "execution_cost_usdt": 292.76962948499806,
+            "gross_same_fills": 0.0970198617999999,
+            "max_closes_30d": 8,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": 0.04792483770695011,
+            "drawdown": 0.05892097657001116,
+            "closes": 28,
+            "fees": 299.69238793050005,
+            "execution_cost_usdt": 479.88409293050086,
+            "gross_same_fills": 0.0959132470000002,
+            "max_closes_30d": 8,
+            "open_at_end": false
+          },
+          "spot_lower": -0.06448477296527114,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": 1.8614,
+            "dd_pct": 1.8734,
+            "closed": 28,
+            "funding_usdt": -4.696,
+            "quarters": [
+              {
+                "net_pct": -0.0527,
+                "dd_pct": 1.0994,
+                "closed": 9,
+                "funding_usdt": -1.816
+              },
+              {
+                "net_pct": -0.2174,
+                "dd_pct": 1.3895,
+                "closed": 7,
+                "funding_usdt": -0.648
+              },
+              {
+                "net_pct": 2.148,
+                "dd_pct": 1.0001,
+                "closed": 12,
+                "funding_usdt": -2.158
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -3.6884,
+            "dd_pct": 4.4288,
+            "closed": 28,
+            "funding_usdt": 4.611,
+            "quarters": [
+              {
+                "net_pct": -0.5487,
+                "dd_pct": 0.9765,
+                "closed": 9,
+                "funding_usdt": 1.807
+              },
+              {
+                "net_pct": -0.2629,
+                "dd_pct": 2.2751,
+                "closed": 7,
+                "funding_usdt": 0.643
+              },
+              {
+                "net_pct": -2.9085,
+                "dd_pct": 3.461,
+                "closed": 12,
+                "funding_usdt": 2.101
+              }
+            ]
+          }
+        },
+        "pinned_sellers": {
+          "events": 28,
+          "spot": {
+            "net_return": -0.013928582253400212,
+            "drawdown": 0.03360918108300115,
+            "closes": 22,
+            "fees": 153.40316053400002,
+            "execution_cost_usdt": 222.71783053399793,
+            "gross_same_fills": 0.008343200799999579,
+            "max_closes_30d": 5,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": -0.02837481124319985,
+            "drawdown": 0.043237091927825655,
+            "closes": 22,
+            "fees": 228.47979043200002,
+            "execution_cost_usdt": 365.8351084319994,
+            "gross_same_fills": 0.008208699600000091,
+            "max_closes_30d": 5,
+            "open_at_end": false
+          },
+          "spot_lower": -0.0605806910386899,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": -0.4477,
+            "dd_pct": 1.3351,
+            "closed": 22,
+            "funding_usdt": -4.917,
+            "quarters": [
+              {
+                "net_pct": -0.539,
+                "dd_pct": 1.3351,
+                "closed": 7,
+                "funding_usdt": -1.643
+              },
+              {
+                "net_pct": 0.2064,
+                "dd_pct": 0.6633,
+                "closed": 6,
+                "funding_usdt": -1.143
+              },
+              {
+                "net_pct": -0.1143,
+                "dd_pct": 0.7959,
+                "closed": 9,
+                "funding_usdt": -2.147
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -1.0047,
+            "dd_pct": 2.1902,
+            "closed": 22,
+            "funding_usdt": 4.918,
+            "quarters": [
+              {
+                "net_pct": 0.0773,
+                "dd_pct": 1.5447,
+                "closed": 7,
+                "funding_usdt": 1.647
+              },
+              {
+                "net_pct": -0.6023,
+                "dd_pct": 0.8459,
+                "closed": 6,
+                "funding_usdt": 1.134
+              },
+              {
+                "net_pct": -0.4817,
+                "dd_pct": 0.8268,
+                "closed": 9,
+                "funding_usdt": 2.147
+              }
+            ]
+          }
+        },
+        "inventory_exit": {
+          "events": 158,
+          "spot": {
+            "net_return": 0.19414548668629883,
+            "drawdown": 0.08446147115056779,
+            "closes": 57,
+            "fees": 432.410532137,
+            "execution_cost_usdt": 627.7667111369992,
+            "gross_same_fills": 0.2569221577999987,
+            "max_closes_30d": 11,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": 0.14860512472344878,
+            "drawdown": 0.09011679256005412,
+            "closes": 57,
+            "fees": 635.7615917655,
+            "execution_cost_usdt": 1017.9576157654991,
+            "gross_same_fills": 0.2504008862999987,
+            "max_closes_30d": 11,
+            "open_at_end": false
+          },
+          "spot_lower": -0.023671628026707886,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": 4.7194,
+            "dd_pct": 2.7021,
+            "closed": 57,
+            "funding_usdt": -21.764,
+            "quarters": [
+              {
+                "net_pct": -1.0266,
+                "dd_pct": 2.7021,
+                "closed": 17,
+                "funding_usdt": -6.234
+              },
+              {
+                "net_pct": 2.5597,
+                "dd_pct": 2.3845,
+                "closed": 20,
+                "funding_usdt": -6.877
+              },
+              {
+                "net_pct": 3.0892,
+                "dd_pct": 1.9821,
+                "closed": 22,
+                "funding_usdt": -8.511
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -8.1571,
+            "dd_pct": 10.4815,
+            "closed": 57,
+            "funding_usdt": 20.843,
+            "quarters": [
+              {
+                "net_pct": -0.1079,
+                "dd_pct": 2.1797,
+                "closed": 17,
+                "funding_usdt": 6.342
+              },
+              {
+                "net_pct": -3.8231,
+                "dd_pct": 5.44,
+                "closed": 20,
+                "funding_usdt": 6.6
+              },
+              {
+                "net_pct": -4.4684,
+                "dd_pct": 5.4222,
+                "closed": 22,
+                "funding_usdt": 8.156
+              }
+            ]
+          }
+        },
+        "basis_repair": {
+          "events": 23,
+          "spot": {
+            "net_return": 0.06800991317619953,
+            "drawdown": 0.04052493430112125,
+            "closes": 20,
+            "fees": 147.85642423800002,
+            "execution_cost_usdt": 214.69675123799712,
+            "gross_same_fills": 0.08947958829999925,
+            "max_closes_30d": 7,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": 0.05364248706120045,
+            "drawdown": 0.04316026882058821,
+            "closes": 20,
+            "fees": 220.32074938800002,
+            "execution_cost_usdt": 352.80560638799955,
+            "gross_same_fills": 0.0889230477000004,
+            "max_closes_30d": 7,
+            "open_at_end": false
+          },
+          "spot_lower": -0.023078683513732386,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0,
+          "long": {
+            "net_pct": 2.1289,
+            "dd_pct": 1.3639,
+            "closed": 20,
+            "funding_usdt": -1.546,
+            "quarters": [
+              {
+                "net_pct": 1.084,
+                "dd_pct": 0.853,
+                "closed": 10,
+                "funding_usdt": -0.725
+              },
+              {
+                "net_pct": 0.8412,
+                "dd_pct": 1.3638,
+                "closed": 8,
+                "funding_usdt": -0.67
+              },
+              {
+                "net_pct": 0.19,
+                "dd_pct": 0.2001,
+                "closed": 2,
+                "funding_usdt": -0.14
+              }
+            ]
+          },
+          "short": {
+            "net_pct": -3.4097,
+            "dd_pct": 4.0296,
+            "closed": 20,
+            "funding_usdt": 1.496,
+            "quarters": [
+              {
+                "net_pct": -1.7383,
+                "dd_pct": 2.0852,
+                "closed": 10,
+                "funding_usdt": 0.721
+              },
+              {
+                "net_pct": -1.3836,
+                "dd_pct": 2.2606,
+                "closed": 8,
+                "funding_usdt": 0.652
+              },
+              {
+                "net_pct": -0.3216,
+                "dd_pct": 0.5825,
+                "closed": 2,
+                "funding_usdt": 0.139
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "year": 2026,
+      "months": 8,
+      "archives": {
+        "spot-2026-01.zip": "eb060da7fb1adc65c7999f7d1f4f3b004edf2335311bb32d05a86f9577c21106",
+        "klines-2026-01.zip": "d710e68cf0dc90759814647dff64be482b4ddd05bf332adb73126885cb2979d7",
+        "spot-2026-02.zip": "8c8c6e664688497711832add90349b8617caf7e8892f085e97fe4290989fe78b",
+        "klines-2026-02.zip": "97a6c569361290917a525d54d5f964af1642dc2d281e162834b4685157016540",
+        "spot-2026-03.zip": "0bf4dc37f2b201a8891f63dd76164742ed7d4fa24c24065a2e7709f34488ff74",
+        "klines-2026-03.zip": "9ec5e28db1e0cf093d5c756b85329b43db730d6f95d6ed142a9717044b1423c2",
+        "spot-2026-04.zip": "46d62ed100717d8195bce4c07a41dc7606f41abc491ca71f9bfe653d2b92bfc0",
+        "klines-2026-04.zip": "b72f5a102bd468d1e3d0c3b88619f1354a29e81616f9a55935d2e00837958e4b",
+        "spot-2026-05.zip": "8c4cef22ad7046183621f1a41155e91301780a3c9f377d7770763027b08e2462",
+        "klines-2026-05.zip": "5353c7cd71f610eca5a58824606ba1016efe34ea62fd6e6cd4b7be4b99277915",
+        "spot-2026-06.zip": "e24954ab4ada9dc5f6bbf9ac30275d459a5729fb522f045f627296b4ad7ee985",
+        "klines-2026-06.zip": "138bcb6c7c8be4c5bdd8048fa417be551fbeffe4024f64e5bef5ed30d3069d8c",
+        "spot-2026-07.zip": "5e8c974c008689943b473ccc5890707d0c2cd0b7e71bdb28c0ad65a87abde338",
+        "klines-2026-07.zip": "2036043c65c50a1d9c817db4c93db0c97366851d7cc972efb8c5e951cb3b5cdd",
+        "spot-2026-08.zip": "ebac99df5b1d9c84c56ea8f7a86daf09bcb43f8fdbded0049fec5205ab977dcc",
+        "klines-2026-08.zip": "52ede96e424bdc696b4b7a30aa4f2f56cd32e58c6598400f25f7b3a8dc6cf50a"
+      },
+      "benchmarks": {
+        "cash": {
+          "net_return": 0.0,
+          "drawdown": 0.0,
+          "closes": 0,
+          "fees": 0,
+          "execution_cost_usdt": 0.0,
+          "gross_same_fills": 0.0,
+          "max_closes_30d": 0,
+          "open_at_end": false
+        },
+        "hold": {
+          "net_return": -0.17432663637120005,
+          "drawdown": 0.5500175133654537,
+          "closes": 0,
+          "fees": 9.989786712,
+          "execution_cost_usdt": 14.506751711999698,
+          "gross_same_fills": -0.17287596120000007,
+          "max_closes_30d": 0,
+          "open_at_end": true
+        }
+      },
+      "rules": {
+        "cash_pressure": {
+          "events": 46,
+          "spot": {
+            "net_return": -0.08450889236940018,
+            "drawdown": 0.12247400193855362,
+            "closes": 28,
+            "fees": 183.232759694,
+            "execution_cost_usdt": 266.0871456940002,
+            "gross_same_fills": -0.05790017780000016,
+            "max_closes_30d": 7,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": -0.10154032536324997,
+            "drawdown": 0.13362509042658932,
+            "closes": 28,
+            "fees": 272.39811863250003,
+            "execution_cost_usdt": 436.2830186325005,
+            "gross_same_fills": -0.05791202349999992,
+            "max_closes_30d": 7,
+            "open_at_end": false
+          },
+          "spot_lower": -0.2056350246992557,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0
+        },
+        "inventory_exit": {
+          "events": 128,
+          "spot": {
+            "net_return": -0.10307584891870025,
+            "drawdown": 0.1413908909572379,
+            "closes": 39,
+            "fees": 270.45320818700003,
+            "execution_cost_usdt": 392.810503187002,
+            "gross_same_fills": -0.06379479860000006,
+            "max_closes_30d": 9,
+            "open_at_end": false
+          },
+          "stress": {
+            "net_return": -0.11313074398935019,
+            "drawdown": 0.14028532629797041,
+            "closes": 34,
+            "fees": 353.5087468935,
+            "execution_cost_usdt": 566.1784088935017,
+            "gross_same_fills": -0.056512903100000025,
+            "max_closes_30d": 9,
+            "open_at_end": false
+          },
+          "spot_lower": -0.2069806379117395,
+          "spot_status": "rejection_certain",
+          "adjusted_p_upper": 1.0
+        }
+      }
+    }
+  ],
+  "screen": {
+    "cash_pressure": {
+      "spot": "reject",
+      "long": "reject",
+      "short": "reject"
+    },
+    "pinned_sellers": {
+      "spot": "reject",
+      "long": "reject",
+      "short": "reject"
+    },
+    "inventory_exit": {
+      "spot": "reject",
+      "long": "reject",
+      "short": "reject"
+    },
+    "basis_repair": {
+      "spot": "reject",
+      "long": "reject",
+      "short": "reject"
+    }
+  }
+}

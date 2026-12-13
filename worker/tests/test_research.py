@@ -213,7 +213,7 @@ def test_bulk_respects_last_daily_slot_and_counts_screened_trials(monkeypatch):
     evaluate(db, day + HOUR, rules, bulk=True)
     rows = db.rows("SELECT version, result FROM experiments WHERE stage='validation'")
     assert len(rows) == 1 and rows[0]["version"] == STUDIES[0].id
-    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 69 + 20
+    assert json.loads(rows[0]["result"])["multiplicity"] == 4096 + 96 + 20
     db.close()
 
 
@@ -277,4 +277,26 @@ def test_identical_unproductive_training_stops_without_erasing_trials():
     assert bounded_screen(db,train,10,Rules(taker_bps=15),4)[1]["variants"]==2048
     train.loc[50,"o"]=101.
     assert bounded_screen(db,train,10,rules,4)[1]["variants"]==2048
+    db.close()
+
+def test_duplicate_draws_ignore_unused_parameters_and_preserve_filter_inputs():
+    from dataclasses import replace
+    from ethlab.research import distinct_trials, register
+    from ethlab.strategy import Spec, rule_key
+
+    db = Store("sqlite:///:memory:")
+    setup(db, START)
+    setup(db, START)
+    assert db.get("outside_trials") == 96
+    ema = Spec("ema", 6, 48)
+    register(db, ema, "test", None, START)
+    db.sql("INSERT INTO experiments VALUES (?,?, 'validation',0,0,1,'{}')", ("old", ema.id))
+    rsi = Spec("rsi", 8, 48)
+    gated = replace(rsi, gate="volume")
+    changed = replace(gated, slow=96)
+    proposals = [replace(ema, level=2.), rsi, replace(rsi, slow=64), gated, changed]
+    selected = distinct_trials(db, ((s.payload(), "test", None) for s in proposals), 3)
+    assert [Spec(**s) for s, _, _ in selected] == [rsi, gated, changed]
+    assert rule_key(replace(ema, order="limit")) != rule_key(ema)
+    assert rule_key(Spec("momentum", 8, gate="quiet")) != rule_key(Spec("momentum", 16, gate="quiet"))
     db.close()
