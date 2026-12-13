@@ -210,7 +210,11 @@ def distinct_trials(db, proposals, count):
 
 
 # Earliest UTC date, identifier and indivisible number of external trial slots.
-EXTERNAL_QUEUE = ((date(2026, 12, 14), "oi-participation-v1", 3),)
+EXTERNAL_QUEUE = (
+    (date(2026, 12, 14), "oi-participation-v1", 3),
+    (date(2026, 12, 15), "daily-lag-v1", 3),
+    (date(2026, 12, 15), "position-breadth-v1", 3),
+)
 
 
 def reserve_external(db, day, available):

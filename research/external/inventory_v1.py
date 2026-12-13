@@ -129,8 +129,8 @@ def paired(prices, target, side):
         return {"rejected": "volatility or liquidity guard"}
 
 
-def spot_stats(spot, target, spec, rules, benchmark=False):
-    result, _, fills = spot_replay(spot, target, spec, rules, benchmark=benchmark)
+def spot_stats(spot, target, spec, rules, benchmark=False, *, audit=False):
+    result, marks, fills = spot_replay(spot, target, spec, rules, benchmark=benchmark)
     compact = {k:result[k] for k in ("net_return", "drawdown", "closes", "fees")}
     # Reconcile the cost of the exact fills against contemporaneous raw opens.
     opening = dict(zip(spot.t, spot.o))
@@ -143,10 +143,28 @@ def spot_stats(spot, target, spec, rules, benchmark=False):
     starts = np.searchsorted(closed, closed - 30*DAY, side="right")
     compact["max_closes_30d"] = int(np.max(np.arange(1, len(closed)+1) - starts, initial=0))
     compact["open_at_end"] = bool(remaining * spot.c.iat[-1] >= rules.min_notional)
+    if audit:
+        if spec.order != "market":
+            raise ValueError("Cost decomposition requires market fills")
+        half = rules.spread_bps / 20000
+        spread = sum(opening[f["t"]] * f["qty"] * half for f in fills)
+        slip = sum(opening[f["t"]] * f["qty"] * (1 + (half if f["side"] == "buy" else -half))
+                   * rules.slippage_bps / 10000 for f in fills)
+        equity = pd.Series([v for _, v in marks])
+        first = equity.groupby([t // DAY for t, _ in marks]).transform("first")
+        unavailable = set(spot.t[spot.v <= 0])
+        if any(f["t"] in unavailable for f in fills):
+            raise ValueError("No volume on spot fill")
+        risk = (result["drawdown"] >= rules.max_drawdown
+                or (equity <= first * (1 - rules.daily_loss)).any())
+        starts90 = np.searchsorted(closed, closed - 90*DAY, side="right")
+        compact.update(half_spread_usdt=spread, slippage_usdt=slip,
+                       rounding_usdt=crossing - spread - slip, risk_breach=bool(risk),
+                       max_closes_90d=int(np.max(np.arange(1, len(closed)+1) - starts90, initial=0)))
     return compact, result["daily_returns"]
 
 
-def replay(spot, prices, triggers, hours, family_size, *, spot_only=False):
+def replay(spot, prices, triggers, hours, family_size, *, spot_only=False, audit=False):
     rules = Rules()
     stress = replace(rules, spread_bps=2*rules.spread_bps, slippage_bps=2*rules.slippage_bps,
                      taker_bps=1.5*rules.taker_bps, maker_bps=1.5*rules.maker_bps)
@@ -156,12 +174,14 @@ def replay(spot, prices, triggers, hours, family_size, *, spot_only=False):
     for name, event in triggers.items():
         target = event.rolling(hours[name], min_periods=1).max()
         # The spot engine consumes only spec.order for precomputed targets.
-        base, daily = spot_stats(spot, target, BASE[1], rules)
-        adverse, _ = spot_stats(spot, target, BASE[1], stress)
+        base, daily = spot_stats(spot, target, BASE[1], rules, audit=audit)
+        adverse, _ = spot_stats(spot, target, BASE[1], stress, audit=audit)
         mc = bootstrap(daily, stable_seed(name), multiplicity=family_size)
         row = {"events":int(event.sum()), "spot":base, "stress":adverse,
                "spot_lower":mc["lower_return"], "spot_status":mc["p_status"],
                "adjusted_p_upper":min(1., mc["p"] * family_size)}
+        if audit:
+            row["spot_drawdown95"] = mc["drawdown95"]
         if spot_only:
             results[name] = row
             continue

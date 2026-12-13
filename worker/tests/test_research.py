@@ -318,9 +318,15 @@ def test_external_trio_waits_for_capacity_and_counts_once_after_restart(tmp_path
     db = Store(url)
     setup(db, day * DAY)
     assert reserve_external(db, day, 3) == 3
-    assert reserve_external(db, day + 1, 96) == 0
+    assert reserve_external(db, day + 1, 2) == 0
     assert db.get("outside_trials") == 99
     assert trial_family_size(db, "fresh", 8) == 107
+    assert reserve_external(db, day + 1, 5) == 3
+    assert db.get("outside_trials") == 102
+    assert reserve_external(db, day + 1, 6) == 6
+    assert db.get("outside_trials") == 105
+    assert reserve_external(db, day + 2, 2) == 0
+    assert trial_family_size(db, "next", 8) == 113
     db.close()
 
 

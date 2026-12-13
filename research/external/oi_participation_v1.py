@@ -5,6 +5,7 @@ the combined family size only once the project's reservation has been logged.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,8 +15,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from combinations_20261212 import history
-from inventory_v1 import replay, verdict
+from q1_execution import inputs, screen
 
 STUDY = "oi-participation-v1"
 ROOT = "https://data.binance.vision/data/"
@@ -23,22 +23,28 @@ DATES = pd.date_range("2024-01-01", "2024-04-01", inclusive="left", tz="UTC")
 HOURS = pd.date_range("2024-01-01", "2024-04-01", freq="h", inclusive="left", tz="UTC")
 
 
+@lru_cache(maxsize=1)
+def pinned_hashes():
+    root = Path(__file__).parent
+    return {**json.loads((root / "oi_participation_v1_audit.json").read_text())["archives"],
+            **json.loads((root / "q1_price_hashes.json").read_text())}
+
+
 def download(folder, path):
     name, remote = path
     zipfile = folder / (name + ".zip")
     checksum = folder / (name + ".sha256")
-    if zipfile.exists() and checksum.exists():
+    expected = pinned_hashes()[name]
+    if zipfile.exists():
         digest = sha256(zipfile.read_bytes()).hexdigest()
-        if digest == checksum.read_text().strip():
+        if digest == expected:
             return name, digest
     for attempt in range(3):
         try:
-            expected = requests.get(ROOT + remote + ".CHECKSUM", timeout=(5, 22))
-            expected.raise_for_status()
-            archive = requests.get(ROOT + remote, timeout=(5, 25))
+            archive = requests.get(ROOT + remote, timeout=(15, 30))
             archive.raise_for_status()
             digest = sha256(archive.content).hexdigest()
-            if digest != expected.text.split()[0].lower() or len(archive.content) > 2_000_000:
+            if digest != expected or len(archive.content) > 2_000_000:
                 raise ValueError(f"Bad archive {name}")
             zipfile.write_bytes(archive.content)
             checksum.write_text(digest)
@@ -103,20 +109,9 @@ def study(folder, trials=None):
     if output["archives"] != audit["archives"] or output["unavailable_utc"] != audit["unavailable_utc"]:
         raise ValueError("Open interest inputs changed since audit")
     digests.update(collect(folder, price_paths()))
-    spot, prices = history(folder, 2024, 3)
-    if not np.array_equal(pd.to_datetime(spot.t, unit="ms", utc=True), HOURS):
-        raise ValueError("Unexpected ETH timestamps")
-    if not np.isfinite(prices.fund).all():
-        raise ValueError("Missing settlement mark")
-    for frame in (spot[["o","h","l","c"]], prices[["open","high","low","close"]]):
-        if not (np.isfinite(frame) & frame.gt(0)).all().all():
-            raise ValueError("Unusable price data")
+    spot, prices = inputs(folder)
     event = signal(spot, prices, oi)
-    results = replay(spot, prices, {STUDY:event}, {STUDY:6}, trials)
-    decision = verdict([results], STUDY)
-    if results["rules"][STUDY]["spot"]["max_closes_30d"] < 20:
-        decision["spot"] = "reject"
-    return {**output, "status": "development", "trials": trials, "screen": decision, **results}
+    return {**output, **screen(spot, prices, STUDY, event, trials)}
 
 
 if __name__ == "__main__":

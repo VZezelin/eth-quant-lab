@@ -1,0 +1,100 @@
+"""Synthetic data only. No market replay or external reservation."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def offline_modules(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "research/external"))
+
+
+def bars(n=360):
+    times = np.arange(n) * 3600000
+    s = pd.DataFrame(dict(t=times, o=100., h=100., l=100., c=100., v=20000., q=2e6, n=1))
+    f = s.rename(columns=dict(t="open_time", o="open", h="high", l="low", c="close", v="volume"))
+    return s, f.assign(fund=0., vol=0.)
+
+
+def test_realized_costs_and_funding_with_two_identical_sizes():
+    from q1_execution import matched
+    _, f = bars(48)
+    target = pd.Series(False, index=f.index)
+    target.iloc[6:14] = target.iloc[22:30] = True
+    f.loc[[16, 32], ["open", "close", "high", "low"]] = 102.
+    f.loc[[8, 24], "fund"] = 100.  # flat before each entry
+    f.loc[[16, 32], "fund"] = .1   # funding before exit
+    v = matched(f, target)
+    a, b = v["long"], v["short"]
+    assert a["gross_usdt"] == -b["gross_usdt"] > 0
+    assert a["funding_usdt"] == -b["funding_usdt"] < 0
+    assert -a["funding_usdt"] == pytest.approx(a["gross_usdt"] / 20)
+    for row in (a, b):
+        assert row["closed"] == row["max_closes_30d"] == 2
+        assert row["net_pct"] * 100 == pytest.approx(
+            row["gross_usdt"] + row["funding_usdt"] - row["execution_cost_usdt"])
+    f.loc[15, "volume"] = .001
+    assert "rejected" in matched(f, target)
+
+
+def test_end_of_period_cannot_manufacture_activity():
+    from q1_execution import matched, max_closed, DAY
+    _, f = bars(24)
+    target = pd.Series(True, index=f.index)
+    v = matched(f, target)["long"]
+    assert v["truncated"] and v["closed"] == 0 and v["fees"] > 0
+    assert max_closed([0, DAY*29, DAY*30], 30) == 2
+    f.loc[4,"high"] = 200.
+    assert matched(f, target)["rejected"] == "risk guard"
+
+
+def test_daily_lags_and_no_peeking():
+    from daily_lag_v1 import signal
+    s, _ = bars()
+    s.loc[6::24, "o"] = 102.
+    flags = signal(s)
+    assert flags[flags].index.tolist() == list(range(238, 360, 24))
+    assert signal(s.iloc[:239]).iat[-1]
+    s.loc[223:, "o"] = .1
+    assert signal(s).iat[238]
+    s.loc[4, "v"] = 0
+    assert not signal(s).iat[238]
+
+
+def test_oi_requires_complete_lookback_and_valid_labels():
+    from oi_participation_v1 import align_oi, signal, HOURS
+    records = pd.DataFrame(dict(create_time=HOURS[:100] + pd.Timedelta(minutes=50),
+                                symbol="ETHUSDT", sum_open_interest=101.-np.arange(100)))
+    s, f = bars(100)
+    s.loc[99, "v"] *= 2
+    assert signal(s, f, align_oi(records).iloc[:100]).iat[-1]
+    duplicated = pd.concat([records,records.iloc[[97]]], ignore_index=True)
+    assert not signal(s, f, align_oi(duplicated).iloc[:100]).iat[-1]
+
+
+def test_complete_synthetic_screen_serializes_and_rejects():
+    from q1_execution import screen
+    s, f = bars()
+    v = screen(s, f, "unit", s.index.to_series() % 12 == 0, 51714)
+    json.dumps(v, allow_nan=False)
+    assert set(v["screen"].values()) == {"reject"}
+    for k in ("spot", "long", "short"):
+        row = v["rules"]["unit"][k]
+        assert row["max_closes_30d"] >= 20
+        assert row["execution_cost_usdt"] == pytest.approx(sum(
+            row[n] for n in ("fees", "half_spread_usdt", "slippage_usdt", "rounding_usdt")))
+        assert "statistics" in v["failures"][k]
+
+
+def test_position_breadth_requires_every_hour_and_both_directions():
+    from position_breadth_v1 import signal
+    rising = pd.Series(np.arange(20.) + 1)
+    falling = 25 - rising
+    assert signal(rising, falling).sum() == 14
+    assert not signal(rising, rising).any()
+    falling.iloc[7] = np.nan
+    assert not signal(rising, falling).iloc[7:14].any()
+    assert signal(rising, falling).iloc[14]
