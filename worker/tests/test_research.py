@@ -300,3 +300,39 @@ def test_duplicate_draws_ignore_unused_parameters_and_preserve_filter_inputs():
     assert rule_key(replace(ema, order="limit")) != rule_key(ema)
     assert rule_key(Spec("momentum", 8, gate="quiet")) != rule_key(Spec("momentum", 16, gate="quiet"))
     db.close()
+
+
+def test_external_trio_waits_for_capacity_and_counts_once_after_restart(tmp_path):
+    from ethlab.research import reserve_external, trial_family_size
+    from datetime import date
+
+    day = (date(2026, 12, 14) - date(1970, 1, 1)).days
+    url = "sqlite:///" + str(tmp_path / "queue.sqlite")
+    db = Store(url)
+    setup(db, day * DAY)
+    assert reserve_external(db, day - 1, 96) == 0
+    assert reserve_external(db, day, 2) == 0
+    assert db.get("outside_trials") == 96
+    assert reserve_external(db, day, 96) == 3
+    db.close()
+    db = Store(url)
+    setup(db, day * DAY)
+    assert reserve_external(db, day, 3) == 3
+    assert reserve_external(db, day + 1, 96) == 0
+    assert db.get("outside_trials") == 99
+    assert trial_family_size(db, "fresh", 8) == 107
+    db.close()
+
+
+def test_external_slots_reduce_bulk_quota_before_fetch(monkeypatch):
+    import pytest
+    from datetime import date
+    from ethlab.research import evaluate
+
+    day = (date(2026, 12, 14) - date(1970, 1, 1)).days
+    db = Store("sqlite:///:memory:")
+    setup(db, day * DAY)
+    monkeypatch.setattr("ethlab.research.history", lambda *args: pytest.fail("No free quota"))
+    evaluate(db, day * DAY, Rules(trials_per_day=3), bulk=True)
+    assert db.get("outside_trials") == 99
+    db.close()

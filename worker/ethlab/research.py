@@ -3,6 +3,7 @@ import json
 import math
 import time
 from dataclasses import replace
+from datetime import date, timedelta
 import numpy as np
 from .config import DAY, MINUTE, START, SEED_CASH
 from .db import enc,now_ms
@@ -207,6 +208,34 @@ def distinct_trials(db, proposals, count):
     return chosen
 
 
+# Earliest UTC date, identifier and indivisible number of external trial slots.
+EXTERNAL_QUEUE = ((date(2026, 12, 14), "oi-participation-v1", 3),)
+
+
+def reserve_external(db, day, available):
+    """Charge ready offline screens once. Return slots occupied on this UTC day."""
+    today = date(1970, 1, 1) + timedelta(days=day)
+    messages = []
+    with db.tx():
+        if db.pg:
+            db.sql("SELECT pg_advisory_xact_lock(575621913)")
+        ledger = db.get("external_reservations", {})
+        occupied = sum(item["slots"] for item in ledger.values() if item["day"] == day)
+        for start, study, slots in EXTERNAL_QUEUE:
+            if start > today or study in ledger or occupied + slots > available:
+                continue
+            occupied += slots
+            total = db.get("outside_trials", 0) + slots
+            ledger[study] = {"day": day, "slots": slots, "outside_trials": total}
+            db.set("outside_trials", total)
+            db.set("external_reservations", ledger)
+            db.event("external_reservation", f"{study} reserved {slots} trials on {today}")
+            messages.append({"study": study, **ledger[study]})
+    for message in messages:
+        print("EXTERNAL_RESERVATION", enc(message), flush=True)
+    return occupied
+
+
 def evaluate(db,t,r,*,bulk=False):
     start_cpu=time.process_time()
     cutoff=db.get("design_cutoff")
@@ -232,6 +261,8 @@ def evaluate(db,t,r,*,bulk=False):
     if saved is None:
         used = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",
                       (day * DAY, (day + 1) * DAY))
+        # A saved manifest already owns its slots. Never reserve partway through it.
+        used += reserve_external(db, day, r.trials_per_day - used)
         quota = (slot + 1) * r.trials_per_day // windows
         count = min(math.ceil(r.trials_per_day / windows), quota - used)
         if pilot:
