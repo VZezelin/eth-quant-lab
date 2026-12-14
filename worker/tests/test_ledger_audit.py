@@ -181,3 +181,24 @@ def test_counts_only_recorded_statistical_metrics(ledger):
     assert audit["history"]==dict(tested=2,lower_observed=1,lower_positive=0,
                                   adjusted_observed=1,adjusted_significant=0,passed=0)
     assert audit["compared"]==0 and audit["failed_checks"]=={}
+
+
+def test_first_checkpoint_does_not_publish_the_previous_leaders_book():
+    started = START+12000
+    snap=dict(heartbeat=dict(boot=START),asof=started,stream=dict(t=START+1),
+              book=dict(t=START+2),shorts=dict(asof=started),market_ready=False)
+    assert not worker.checkpoint_ready(snap,started+1000,START,started)
+    snap.update(market_ready=True)
+    assert not worker.checkpoint_ready(snap,started+2000,START,started)
+    snap.update(stream=dict(t=started+1),book=dict(t=started+2),asof=started+3000)
+    assert worker.checkpoint_ready(snap,started+5000,START,started)
+    snap.update(market_ready=False)
+    assert worker.checkpoint_ready(snap,started+66000,START,started)
+    assert not worker.checkpoint_ready(snap,started+66000,START+1000,started)
+    assert not worker.checkpoint_ready(snap,started+100000,START,started)
+
+
+def test_tape_pauses_when_even_smallest_known_file_will_not_fit(ledger):
+    ledger.sql("INSERT INTO archives VALUES ('aggTrades','2019-01-01','hash',?,1,6200000,0)",(b"",))
+    assert not worker.tape_headroom(ledger,dict(tape_bytes=2237089))
+    assert worker.tape_headroom(ledger,dict(tape_bytes=6200000))

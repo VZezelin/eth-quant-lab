@@ -74,6 +74,13 @@ def archive_capacity(db, r):
     return dict(stored_bytes=used, free_bytes=free, tape_bytes=max(0, free-64*1024**2))
 
 
+def tape_headroom(db, capacity):
+    # A marginal balance used to trigger thousands of futile large ZIP requests.
+    # Keep all jobs queued. Resume when the allowance fits an observed daily file.
+    smallest = db.val("SELECT min(size) FROM archives WHERE kind='aggTrades'")
+    return capacity["tape_bytes"] >= max(1000000, smallest or 0)
+
+
 def archive_job(db, job, r):
     kind,period=json.loads(job["args"])
     if db.val("SELECT sha FROM archives WHERE kind=? AND period=?",(kind,period)): return
@@ -92,7 +99,7 @@ def archive_tick(db, t, r):
     capacity = archive_capacity(db, r)
     if capacity["free_bytes"] < 1000000:
         return
-    job = db.claim(t, allow_tape=capacity["tape_bytes"] >= 1000000)
+    job = db.claim(t, allow_tape=tape_headroom(db,capacity))
     if not job:
         return
     db.set("archive_quota",{hour:used+1})
@@ -310,15 +317,24 @@ def forward_sandbox(db):
                 log.warning("Short survey skipped: %s",type(exc).__name__)
         STOP.wait(4)
 
+def checkpoint_ready(snap, now, boot, started):
+    if (snap.get("heartbeat") or {}).get("boot") != boot or now-snap.get("asof",0)>90000:
+        return False
+    if now-started >= 65000:
+        # Even a stalled stream needs to be visible to the owner.
+        return True
+    return (snap.get("market_ready") is True
+            and (snap.get("stream") or {}).get("t",0) >= started
+            and (snap.get("book") or {}).get("t",0) >= started
+            and (snap.get("shorts") or {}).get("asof",0) >= started)
+
+
 def publish_checkpoint(db):
     token = os.environ["LAB_SNAPSHOT_TOKEN"]
+    leadership = db.get("leader_since", BOOT)
     while not STOP.is_set():
         snap = db.get("snapshot", {})
-        # Give the first paper observation time to reach the owner snapshot.
-        if now_ms()-BOOT<65000 and (snap.get("shorts") or {}).get("asof",0)<BOOT:
-            STOP.wait(5)
-            continue
-        if snap.get("heartbeat", {}).get("boot") != BOOT or now_ms()-snap.get("asof",0)>90000:
+        if not checkpoint_ready(snap,now_ms(),BOOT,leadership):
             STOP.wait(5)
             continue
         try:
@@ -352,8 +368,10 @@ def main():
                 time.sleep(1)
         setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
         start_diagnostics(db,now_ms())
+        db.set("leader_since",now_ms())
         db.event("startup","Worker acquired leadership")
-        print("ARCHIVE_CAPACITY",enc(archive_capacity(db,rules(db))),flush=True)
+        capacity=archive_capacity(db,rules(db))
+        print("ARCHIVE_CAPACITY",enc(dict(**capacity,tape_allowed=tape_headroom(db,capacity))),flush=True)
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
         threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background,forward_sandbox)]
         if os.getenv("LAB_SNAPSHOT_TOKEN"):
