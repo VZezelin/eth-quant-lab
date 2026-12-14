@@ -109,10 +109,13 @@ class Store:
     def enqueue(self,ident,kind,args,t=0):
         self.sql("INSERT INTO jobs(id,kind,args,due) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",(ident,kind,enc(args),t))
 
-    def claim(self,t,seconds=600):
+    def claim(self,t,seconds=600,*,allow_tape=True):
         with self.tx():
             suffix = " FOR UPDATE SKIP LOCKED" if self.pg else ""
-            r=self.row("SELECT * FROM jobs WHERE state='ready' AND due<=? AND lease<=? ORDER BY due,id LIMIT 1"+suffix,(t,t))
+            # Unix retry timestamps must not sort behind the entire initial tape backlog.
+            tape = "" if allow_tape else " AND substr(id,1,5)<>'tape/'"
+            r=self.row("SELECT * FROM jobs WHERE state='ready' AND due<=? AND lease<=?"+tape+
+                       " ORDER BY CASE WHEN substr(id,1,5)='bars/' THEN 0 ELSE 1 END,due,id LIMIT 1"+suffix,(t,t))
             if r:
                 self.sql("UPDATE jobs SET lease=?,tries=tries+1 WHERE id=?",(t+seconds*1000,r["id"]))
             return r

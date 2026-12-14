@@ -155,7 +155,8 @@ class Arena:
             size=b["aq"] if p["side"]>0 else b["bq"]
             fill_tape=None
             if p["kind"]=="limit":
-                boundary=p.get("after",p["t"])
+                # A print before the simulated order arrives cannot execute it.
+                boundary=max(p.get("after",p["t"]),p["t"]+r.latency_ms-1)
                 if p["side"]>0:
                     fill_tape=db.val("SELECT SUM(qty) FROM tape WHERE t>? AND t<=? AND price<? AND buyer_maker=1",(boundary,t,p["limit"])) or 0
                 else:

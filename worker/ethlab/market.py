@@ -66,6 +66,10 @@ def archive_url(kind,period):
         return f"{ARCHIVE}{cadence}/aggTrades/ETHUSDT/ETHUSDT-aggTrades-{period}.zip"
     raise ValueError("Unsupported archive")
 
+class ArchiveLimit(ValueError):
+    """The compressed file cannot fit in the assigned storage allowance."""
+
+
 def download(kind,period,max_bytes):
     url=archive_url(kind,period)
     checksum=requests.get(url+".CHECKSUM",timeout=(5,22))
@@ -74,12 +78,12 @@ def download(kind,period,max_bytes):
     with requests.get(url,stream=True,timeout=(5,35)) as r:
         r.raise_for_status()
         if int(r.headers.get("Content-Length",0))>max_bytes:
-            raise ValueError("Archive storage budget reached")
+            raise ArchiveLimit("Archive storage budget reached")
         out=bytearray()
         for b in r.iter_content(128*1024):
             out.extend(b)
             if len(out)>max_bytes:
-                raise ValueError("Archive storage budget reached")
+                raise ArchiveLimit("Archive storage budget reached")
     data=bytes(out)
     if hashlib.sha256(data).hexdigest()!=want:
         raise ValueError("Archive SHA-256 mismatch")
@@ -112,7 +116,9 @@ def save_archive(db,kind,period,data,sha):
         last=-1
         for x in zipped_rows(data):
             ident=int(x[0])
-            if ident<=last or not start<=ms(x[5])<end or min(float(x[1]),float(x[2]))<=0:
+            price,qty=float(x[1]),float(x[2])
+            if (ident<=last or not start<=ms(x[5])<end or
+                    not math.isfinite(price+qty) or min(price,qty)<=0):
                 raise ValueError("Invalid aggregate trade archive")
             gaps+=int(last>=0 and ident!=last+1)
             last=ident

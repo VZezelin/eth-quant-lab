@@ -19,7 +19,7 @@ from websockets.sync.client import connect
 from .arena import Arena,quote,review,start_diagnostics
 from .config import DAY,MINUTE,FRAMES,Rules,runtime_url
 from .db import Store,enc,now_ms
-from .market import STREAM,INSERT_BAR,candle,download,exchange_rules,ms,public,rest_tail,save_archive,seed_archives
+from .market import ArchiveLimit,STREAM,INSERT_BAR,candle,download,exchange_rules,ms,public,rest_tail,save_archive,seed_archives
 from .research import HOUR,evaluate,open_holdouts,setup
 from .views import reports,snapshot
 from .gaps import reconcile
@@ -67,15 +67,50 @@ def sync_rest(db,t):
         db.set("recent_frontier",end);frontier=end
     db.set("rest",dict(t=now_ms(),filters_checked=checked,server_time=clock))
 
-def archive_job(db,job,r):
+def archive_capacity(db, r):
+    # Imported manifests can have nonzero original sizes and no resident bytes.
+    used = int(db.val("SELECT SUM(length(data)) FROM archives") or 0)
+    free = max(0, r.archive_budget_mb*1024**2 - used)
+    return dict(stored_bytes=used, free_bytes=free, tape_bytes=max(0, free-64*1024**2))
+
+
+def archive_job(db, job, r):
     kind,period=json.loads(job["args"])
     if db.val("SELECT sha FROM archives WHERE kind=? AND period=?",(kind,period)): return
-    used=db.val("SELECT SUM(length(data)) FROM archives") or 0
-    remaining=int(r.archive_budget_mb*1024**2-used)
-    if kind=="aggTrades": remaining-=64*1024**2
-    if remaining<1000000: raise ValueError("Archive storage budget reached")
+    capacity=archive_capacity(db,r)
+    remaining=capacity["tape_bytes" if kind=="aggTrades" else "free_bytes"]
+    if remaining<1000000: raise ArchiveLimit("Archive storage budget reached")
     data,sha=download(kind,period,min(remaining,50*1024**2))
     save_archive(db,kind,period,data,sha)
+
+
+def archive_tick(db, t, r):
+    hour = str(t//HOUR)
+    used = db.get("archive_quota",{}).get(hour,0)
+    if used >= r.archive_jobs_per_hour:
+        return
+    capacity = archive_capacity(db, r)
+    if capacity["free_bytes"] < 1000000:
+        return
+    job = db.claim(t, allow_tape=capacity["tape_bytes"] >= 1000000)
+    if not job:
+        return
+    db.set("archive_quota",{hour:used+1})
+    try:
+        archive_job(db,job,r)
+    except Exception as exc:
+        code = type(exc).__name__
+        if isinstance(exc, requests.HTTPError) and exc.response is not None:
+            code = "HTTP_" + str(exc.response.status_code)
+        limit = isinstance(exc, ArchiveLimit)
+        delay = DAY if limit else min(DAY, (2**min(10,job["tries"]))*MINUTE)
+        db.sql("UPDATE jobs SET due=?,lease=0,error=? WHERE id=?",(t+delay,code,job["id"]))
+        db.event("archive_budget" if limit else "archive_retry",job["id"]+" / "+code)
+    else:
+        db.sql("UPDATE jobs SET state='done',lease=0,error=NULL WHERE id=?",(job["id"],))
+        code = "done"
+    print("ARCHIVE_JOB",job["id"],code,flush=True)
+
 
 def import_seed(db,path):
     manifest=json.loads((Path(path)/"manifest.json").read_text())
@@ -174,7 +209,7 @@ def notify_reports(db):
         db.sql("UPDATE reports SET delivery=? WHERE id=?",(status,row["id"]))
 
 def background(db):
-    last_research=0; last_rest=0; last_perp=-1
+    last_research=0; last_rest=0; last_perp=-1; next_archive=0
     while not STOP.is_set():
         t=now_ms();r=rules(db)
         try:
@@ -201,18 +236,9 @@ def background(db):
                 from .perpetual import cycle
                 try: cycle(db,now_ms())
                 except Exception as e: record_error(db,"perp_research",e)
-            quota=db.get("archive_quota",{})
-            hour=str(t//HOUR);used=quota.get(hour,0)
-            if used<r.archive_jobs_per_hour:
-                job=db.claim(t)
-                if job:
-                    db.set("archive_quota",{hour:used+1})
-                    try: archive_job(db,job,r)
-                    except Exception as e:
-                        delay=min(DAY,(2**min(10,job["tries"]))*MINUTE)
-                        db.sql("UPDATE jobs SET due=?,lease=0,error=? WHERE id=?",(t+delay,type(e).__name__,job["id"]))
-                        db.event("archive_retry",job["id"]+" / "+type(e).__name__)
-                    else: db.sql("UPDATE jobs SET state='done',lease=0,error=NULL WHERE id=?",(job["id"],))
+            if t >= next_archive:
+                next_archive = min(t+MINUTE,(t//HOUR+1)*HOUR)
+                archive_tick(db,t,r)
         except Exception as e: record_error(db,"maintenance",e)
         STOP.wait(4)
 
@@ -327,6 +353,7 @@ def main():
         setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
         start_diagnostics(db,now_ms())
         db.event("startup","Worker acquired leadership")
+        print("ARCHIVE_CAPACITY",enc(archive_capacity(db,rules(db))),flush=True)
         for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:STOP.set())
         threads=[threading.Thread(target=service,args=(fn,url),daemon=True,name=fn.__name__) for fn in (live,background,forward_sandbox)]
         if os.getenv("LAB_SNAPSHOT_TOKEN"):
@@ -334,14 +361,19 @@ def main():
         for th in threads:th.start()
         if not api.is_alive():api.start()
         threads.append(api)
-        last_publish=0
+        last_publish=0;last_audit=None
         try:
             while not STOP.is_set():
                 t=now_ms()
                 if not all(th.is_alive() for th in threads):raise RuntimeError("Worker thread exited")
                 db.set("heartbeat",dict(t=t,boot=BOOT,mode="paper"))
                 if t-last_publish>=30000:
-                    db.set("snapshot",snapshot(db,t));last_publish=t
+                    view=snapshot(db,t)
+                    db.set("snapshot",view)
+                    if not last_publish or view["audit"] != last_audit:
+                        print("VALIDATION_AUDIT",enc(view["audit"]),flush=True)
+                        last_audit=view["audit"]
+                    last_publish=t
                 STOP.wait(5)
         finally:
             STOP.set()

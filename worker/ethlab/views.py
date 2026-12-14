@@ -3,7 +3,82 @@ from datetime import datetime,timezone
 from .config import DAY,MINUTE,FRAMES,Rules
 from .db import enc,now_ms
 from .arena import portfolio_metrics
-from .research import SLOW_STUDIES
+from .research import SLOW_STUDIES,bulk_available
+from .perpetual import KEY as PERP_KEY
+
+
+def fill_counts(db, start=0, end=2**62):
+    rows = db.rows("SELECT f.version,a.role,count(*) AS n FROM fills f LEFT JOIN accounts a "
+                   "ON a.id=f.version WHERE f.t>=? AND f.t<? GROUP BY f.version,a.role", (start,end))
+    totals = dict(working_fills=0, reference_fills=0, diagnostic_fills=0, unknown_fills=0)
+    for row in rows:
+        role = row["role"]
+        if row["version"].startswith("diagnostic/") or role in ("diagnostic","diagnostic_done"):
+            key = "diagnostic_fills"
+        elif role == "reference":
+            key = "reference_fills"
+        elif role in ("champion","challenger","winding_down","retired"):
+            key = "working_fills"
+        else:
+            key = "unknown_fills"
+        totals[key] += row["n"]
+    # Preserve the original non-diagnostic total for existing consumers.
+    return dict(**totals, fills=sum(totals.values())-totals["diagnostic_fills"])
+
+
+def validation_audit(db, t, rows, limit):
+    """Report recorded outcomes only. Never score, reclassify or query a control window."""
+    day = t//DAY
+    reserved = sum(item["slots"] for item in db.get("external_reservations",{}).values()
+                   if item["day"]==day)
+    reasons = {}
+    history = dict(tested=len(rows), lower_observed=0, lower_positive=0,
+                   adjusted_observed=0, adjusted_significant=0, passed=0)
+    today = 0
+    compared = 0
+    for row in rows:
+        v = row["result"]
+        history["passed"] += int(v.get("passed") is True)
+        lower = (v.get("monte_carlo") or {}).get("lower_return")
+        if lower is not None:
+            history["lower_observed"] += 1
+            history["lower_positive"] += int(lower>0)
+        if v.get("adjusted_p") is not None:
+            history["adjusted_observed"] += 1
+            history["adjusted_significant"] += int(v["adjusted_p"]<.05)
+        if row["ts"]//DAY != day:
+            continue
+        today += 1
+        required = ("stress_return","adjusted_p")
+        if (not v.get("folds") or not v.get("monte_carlo") or
+                not (v.get("rules") or {}).get("max_drawdown") or not v.get("neighbor_returns")
+                or any(v.get(k) is None for k in required)):
+            continue
+        mc = v["monte_carlo"]
+        dd = v["rules"]["max_drawdown"]
+        compared += 1
+        checks = {
+            "positive_folds": sum(f["net_return"]>0 for f in v["folds"])>=2,
+            "closed_trades": sum(f["closes"] for f in v["folds"])>=12,
+            "drawdown": max(f["drawdown"] for f in v["folds"])<dd,
+            "cost_stress": v["stress_return"]>0,
+            "neighbor_returns": min(v["neighbor_returns"])>0,
+            "lower_return": (mc.get("lower_return") or 0)>0,
+            "drawdown_95": mc.get("drawdown95") is not None and mc["drawdown95"]<dd,
+            "adjusted_p": v["adjusted_p"]<.05,
+        }
+        if "walk_forward_positive" in v:
+            checks["walk_forward"] = v["walk_forward_positive"]>=2
+        if "distinct_neighbors" in v:
+            checks["distinct_neighbors"] = v["distinct_neighbors"]
+        for name, passed in checks.items():
+            if not passed:
+                reasons[name] = reasons.get(name,0)+1
+    return dict(day=day*DAY, limit=limit, tested=today, reserved=reserved, compared=compared,
+                remaining=max(0,limit-today-reserved), released=bulk_available(t,limit,today,reserved),
+                passed=sum(row["ts"]//DAY==day and row["result"].get("passed") is True for row in rows),
+                failed_checks=reasons,history=history)
+
 
 def slow_validation(db):
     """Keep the three decisions visible even after they leave the latest 100 experiments."""
@@ -18,7 +93,7 @@ def slow_validation(db):
 
 def snapshot(db,t=None):
     t=now_ms() if t is None else t
-    loaded=db.rows("SELECT kind,count(*) AS files,sum(n) AS rows,sum(size) AS bytes,sum(gaps) AS gaps,min(period) AS first,max(period) AS last FROM archives GROUP BY kind")
+    loaded=db.rows("SELECT kind,count(*) AS files,sum(n) AS rows,sum(size) AS bytes,sum(length(data)) AS resident_bytes,sum(gaps) AS gaps,min(period) AS first,max(period) AS last FROM archives GROUP BY kind")
     ex=db.rows("SELECT id,version,stage,ts,from_t,to_t,result FROM experiments ORDER BY ts DESC,id LIMIT 100")
     for e in ex: e["result"]=json.loads(e["result"])
     accounts=[]
@@ -26,9 +101,14 @@ def snapshot(db,t=None):
         m,curve=portfolio_metrics(db,row["id"])
         state=json.loads(row.pop("state"))
         accounts.append({**row,"spec":json.loads(row["spec"]),"cash":state["cash"],"eth":state["qty"],"halted":state["halted"],"metrics":m,"curve":curve})
-    vals=db.rows("SELECT result FROM experiments WHERE stage='validation'")
+    vals=db.rows("SELECT ts,result FROM experiments WHERE stage='validation'")
+    for v in vals:
+        v["result"]=json.loads(v["result"])
     cfg={**Rules().json(),**db.get("rules",{}),**db.get("filters",{})}
-    return {"schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),"survey":db.get("survey/v1/view"),
+    retry_at=db.get(PERP_KEY+"/feed_retry_at",0)
+    return {"audit":validation_audit(db,t,vals,cfg["trials_per_day"]),
+            "perp_451_retry_at":retry_at if retry_at>t else None,
+            "schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),"survey":db.get("survey/v1/view"),
             "shorts":db.get("synthetic_short/v1/view"),"short_survey":db.get("synthetic_short/v1/survey"),
             "book":db.get("last_book"),"market_ready":db.get("market_ready",False),
             "bars":db.rows("SELECT t,o,h,l,c,v FROM (SELECT * FROM candles WHERE tf='1h' ORDER BY t DESC LIMIT 168) AS bars ORDER BY t"),
@@ -42,11 +122,10 @@ def snapshot(db,t=None):
             "signals":db.rows("SELECT * FROM signals ORDER BY t DESC LIMIT 100"),
             "events":db.rows("SELECT t,kind,message FROM events ORDER BY t DESC LIMIT 100"),
             "reports":[{**v,"body":json.loads(v["body"])} for v in db.rows("SELECT * FROM reports ORDER BY t DESC LIMIT 16")],
-            "counts":{"tested":len(vals),"rejected":sum(not json.loads(v["result"])["passed"] for v in vals),
+            "counts":{"tested":len(vals),"rejected":sum(v["result"].get("passed") is False for v in vals),
                       "active":sum(v["role"] in ("champion","challenger") for v in accounts),
                       "references":sum(v["role"]=="reference" for v in accounts),
-                      "fills":db.val("SELECT count(*) FROM fills WHERE version NOT LIKE ?",("diagnostic/%",)),
-                      "diagnostic_fills":db.val("SELECT count(*) FROM fills WHERE version LIKE ?",("diagnostic/%",)),
+                      **fill_counts(db),
                       "tape":db.val("SELECT count(*) FROM tape")},
             "queue":db.rows("SELECT kind,state,count(*) AS n FROM jobs GROUP BY kind,state"),
             "budget":{"limit_usd":30,"actual":db.get("billing"),"last_cpu_s":db.get("last_research_cpu_s"),
@@ -73,7 +152,7 @@ def reports(db,t):
         best=sorted(results,key=lambda v:-v["score"])[:3]
         body={"start":start,"end":day,"tested":len(results),"qualified":sum(x["passed"] for x in results),"ranking":ranks,
               "best_validation_scores":[x["score"] for x in best],"regimes":[x["regimes"] for x in best],
-              "fills":db.val("SELECT count(*) FROM fills WHERE t>=? AND t<? AND version NOT LIKE ?",(start,day,"diagnostic/%")),
-              "issues":db.rows("SELECT t,kind,message FROM events WHERE t>=? AND t<? AND kind IN ('error','data_quality','disconnect') ORDER BY t DESC LIMIT 30",(start,day)),
+              **fill_counts(db,start,day),
+              "issues":db.rows("SELECT t,kind,message FROM events WHERE t>=? AND t<? AND kind IN ('error','data_quality','disconnect','archive_retry','archive_budget') ORDER BY t DESC LIMIT 30",(start,day)),
               "billing":db.get("billing"),"first_observation":db.val("SELECT min(opened) FROM accounts")}
         db.sql("INSERT INTO reports VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",(key,t,kind,enc(body),"saved"))

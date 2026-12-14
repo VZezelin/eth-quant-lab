@@ -45,7 +45,9 @@ def rule_key(spec):
     params = spec.payload()
     if spec.family in ("ema", "sma", "macd", "donchian", "fibonacci"):
         params.pop("level")
-    if spec.family in ("bollinger", "momentum", "imbalance") and spec.gate not in ("trend", "quiet"):
+    if spec.family == "ema" and spec.gate == "trend":
+        params["gate"] = "none"  # same ema comparison is already the signal
+    if spec.family in ("bollinger", "momentum", "imbalance", "fibonacci") and spec.gate not in ("trend", "quiet"):
         params.pop("fast")
     if spec.family in ("atr", "adx", "rsi", "grid", "imbalance") and spec.gate in ("none", "quiet"):
         params.pop("slow")

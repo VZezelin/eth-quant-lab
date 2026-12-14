@@ -135,6 +135,24 @@ def trial_family_size(db, group, planned):
 def score(m):
     return min(4.,max(-4.,m.get("sharpe") or 0.))*.10 + m["net_return"] - 1.7*m["drawdown"] - .0001*m["turnover"]
 
+def perturb(s, factor, train):
+    """Vary an effective dimension, including for rules that ignore fast."""
+    if factor == 1.:
+        return replace(s, weights=fit_model(train,s.fast,s.slow)) if s.family=="ml" else s
+    params = json.loads(rule_key(s))
+    if "fast" in params:
+        f = max(3, min(s.slow-1, round(s.fast*factor)))
+        if f != s.fast:
+            return replace(s, fast=f, weights=fit_model(train,f,s.slow) if s.family=="ml" else ())
+    if "slow" in params:
+        n = max(s.fast+1, min(160, round(s.slow*factor)))
+        if n != s.slow:
+            return replace(s, slow=n, weights=fit_model(train,s.fast,n) if s.family=="ml" else ())
+    if "level" in params:
+        return replace(s, level=max(.25, min(3., round(s.level*factor, 6))))
+    return s  # no valid perturbation at the boundary, fails the distinctness gate
+
+
 def walk_forward(x,s,a,cutoff,r):
     """Fit/select on an expanding past, embargo, then trade the next untouched fold."""
     results=[]
@@ -144,8 +162,7 @@ def walk_forward(x,s,a,cutoff,r):
         prefix=x[(x.t>=a)&(x.t<train_end)]
         choices=[]
         for factor in (.85,1.,1.15):
-            f=max(3,min(s.slow-1,round(s.fast*factor)))
-            fitted=replace(s,fast=f,weights=fit_model(prefix,f,s.slow) if s.family=="ml" else ())
+            fitted=perturb(s,factor,prefix)
             training,_,_=run(x,fitted,a,train_end,r)
             choices.append((score(training),fitted))
         training_score,selected=max(choices,key=lambda item:item[0])
@@ -197,16 +214,23 @@ def distinct_trials(db, proposals, count):
     rows = db.rows("SELECT spec FROM versions WHERE id IN "
                    "(SELECT version FROM experiments WHERE stage='validation')")
     seen = {rule_key(Spec(**json.loads(row["spec"]))) for row in rows}
-    chosen = []
+    chosen, deferred, per_family = [], [], {}
     for payload, method, parent in proposals:
         key = rule_key(Spec(**payload))
         if key in seen:
             continue
-        chosen.append((payload, method, parent))
         seen.add(key)
+        family = payload["family"]
+        # Prefer breadth to repeated mutations of the same high-scoring parent.
+        # Use overflow only when the deterministic refill stream runs dry.
+        if per_family.get(family, 0) >= 2:
+            deferred.append((payload, method, parent))
+            continue
+        per_family[family] = per_family.get(family, 0) + 1
+        chosen.append((payload, method, parent))
         if len(chosen) == count:
             break
-    return chosen
+    return chosen + deferred[:count-len(chosen)]
 
 
 # Earliest UTC date, identifier and indivisible number of external trial slots.
@@ -241,6 +265,12 @@ def reserve_external(db, day, available):
     return occupied
 
 
+def bulk_available(t, limit, completed, reserved):
+    """Release up to eight slots per two hours with catch-up, within the daily cap."""
+    released = 8 * (1 + (t % DAY) // (2 * HOUR))
+    return max(0, min(8, min(released, limit - reserved) - completed))
+
+
 def evaluate(db,t,r,*,bulk=False):
     start_cpu=time.process_time()
     cutoff=db.get("design_cutoff")
@@ -267,20 +297,21 @@ def evaluate(db,t,r,*,bulk=False):
         used = db.val("SELECT count(*) FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",
                       (day * DAY, (day + 1) * DAY))
         # A saved manifest already owns its slots. Never reserve partway through it.
-        used += reserve_external(db, day, r.trials_per_day - used)
+        reserved = reserve_external(db, day, r.trials_per_day - used)
+        used += reserved
         quota = (slot + 1) * r.trials_per_day // windows
         count = min(math.ceil(r.trials_per_day / windows), quota - used)
         if pilot:
             count = min(len(COMBINATIONS), r.trials_per_day - used)
         if bulk and not pilot:
-            count = min(8, r.trials_per_day - used)
+            count = bulk_available(t, r.trials_per_day, used - reserved, reserved)
         if count <= 0:
             return
     a=max(START,cutoff-3*365*DAY); train_end=cutoff-270*DAY-EMBARGO
     x=history(db,"1h",a-WARM*HOUR,cutoff)
     if len(x)<(cutoff-a)/HOUR*.97 or int(x.t.max())<cutoff-4*HOUR:
         return
-    trial_rows=db.rows("SELECT result,version FROM experiments WHERE stage='training' ORDER BY ts DESC LIMIT 80")
+    trial_rows=db.rows("SELECT result,version FROM experiments WHERE stage='training' ORDER BY ts DESC,id DESC LIMIT 80")
     prior=[]
     for row in trial_rows:
         spec=json.loads(db.val("SELECT spec FROM versions WHERE id=?",(row["version"],)))
@@ -356,14 +387,15 @@ def evaluate(db,t,r,*,bulk=False):
         altered=replace(r,spread_bps=r.spread_bps*2,slippage_bps=r.slippage_bps*2,taker_bps=r.taker_bps*1.5,maker_bps=r.maker_bps*1.5)
         sm,_,_=run(x,s,cutoff-90*DAY+EMBARGO,cutoff,altered)
         neighbors=[]
-        for factor in (.85,1.15):
-            neighbor=replace(s,fast=max(3,min(s.slow-1,round(s.fast*factor))))
+        variants=[perturb(s,factor,train) for factor in (.85,1.15)]
+        different=len({rule_key(v) for v in [s,*variants]})==3
+        for neighbor in variants:
             nm,_,_=run(x,neighbor,cutoff-90*DAY+EMBARGO,cutoff,r)
             neighbors.append(nm["net_return"])
         adjusted=min(1.,stress["p"]*max(1,multiplicity))
         passed=(sum(f["net_return"]>0 for f in folds)>=2 and sum(f["closes"] for f in folds)>=12 and
                 adjusted<.05 and max(f["drawdown"] for f in folds)<r.max_drawdown and sm["net_return"]>0 and
-                min(neighbors)>0 and (stress["lower_return"] or 0)>0 and stress["drawdown95"]<r.max_drawdown)
+                different and min(neighbors)>0 and (stress["lower_return"] or 0)>0 and stress["drawdown95"]<r.max_drawdown)
         wf=walk_forward(x,s,a,cutoff,r)
         passed=passed and wf["positive_folds"]>=2
         development = DEVELOPMENT.get(s.id)
@@ -372,7 +404,8 @@ def evaluate(db,t,r,*,bulk=False):
                       development["stressed"] and development["drawdown"] < r.max_drawdown)
         res={"passed":bool(passed),"selection_protocol":"expanding-purged-v1","folds":folds,"monte_carlo":stress,"adjusted_p":adjusted,"multiplicity":multiplicity,
              "regimes":{k:{"days":len(v),"mean_daily":float(np.mean(v)) if v else None} for k,v in regime_days.items()},
-             "neighbor_returns":neighbors,"stress_return":sm["net_return"],"engine":ENGINE,"rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
+             "neighbor_returns":neighbors,"neighbor_ids":[v.id for v in variants],"distinct_neighbors":different,
+             "walk_forward_positive":wf["positive_folds"],"stress_return":sm["net_return"],"engine":ENGINE,"search_protocol":"diverse-v2","rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
         with db.tx():
             register(db,s,method,parent,t)
             record(db,s,"training",a,train_end,{**compact(m),"score":score(m)},t,batch)
@@ -385,7 +418,7 @@ def evaluate(db,t,r,*,bulk=False):
             "turnover": [f["turnover"] for f in folds],
             "fees": [f["fees"] for f in folds],
             "worst_dd": max(f["drawdown"] for f in folds),
-            "stress": sm["net_return"], "worst_neighbor": min(neighbors),
+            "stress": sm["net_return"], "worst_neighbor": min(neighbors), "distinct_neighbors": different,
             "walk_forward_positive": wf["positive_folds"], "trials": multiplicity,
             "p_status": stress["p_status"], "adjusted_p_upper": adjusted,
             "lower_return": stress["lower_return"], "drawdown95": stress["drawdown95"],
