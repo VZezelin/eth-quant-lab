@@ -91,8 +91,17 @@ def slow_validation(db):
         )
     return decisions
 
+def spot_status(db,t,book,stream,kill,max_age_s):
+    """State at observation time. A healthy process alone does not establish market freshness."""
+    if kill: return "paused"
+    if not stream or stream.get("state")!="connected": return "disconnected"
+    if not book or book["t"]<stream.get("t",0): return "waiting_for_book"
+    if not 0 <= t-book["t"] <= max_age_s*1000: return "stale_book"
+    if not db.get("filters_ready",False): return "waiting_for_filters"
+    return "ready" if db.get("market_ready",False) else "waiting_for_market"
+
+
 def snapshot(db,t=None):
-    t=now_ms() if t is None else t
     loaded=db.rows("SELECT kind,count(*) AS files,sum(n) AS rows,sum(size) AS bytes,sum(length(data)) AS resident_bytes,sum(gaps) AS gaps,min(period) AS first,max(period) AS last FROM archives GROUP BY kind")
     ex=db.rows("SELECT id,version,stage,ts,from_t,to_t,result FROM experiments ORDER BY ts DESC,id LIMIT 100")
     for e in ex: e["result"]=json.loads(e["result"])
@@ -106,18 +115,23 @@ def snapshot(db,t=None):
         v["result"]=json.loads(v["result"])
     cfg={**Rules().json(),**db.get("rules",{}),**db.get("filters",{})}
     retry_at=db.get(PERP_KEY+"/feed_retry_at",0)
+    stream=db.get("stream")
+    book=db.get("last_book")
+    kill=db.get("kill",False)
+    t=now_ms() if t is None else t
+    status=spot_status(db,t,book,stream,kill,cfg["max_age_s"])
     return {"audit":validation_audit(db,t,vals,cfg["trials_per_day"]),
             "perp_451_retry_at":retry_at if retry_at>t else None,
             "schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),"survey":db.get("survey/v1/view"),
             "shorts":db.get("synthetic_short/v1/view"),"short_survey":db.get("synthetic_short/v1/survey"),
-            "book":db.get("last_book"),"market_ready":db.get("market_ready",False),
+            "book":book,"market_ready":status=="ready","spot_status":status,
             "bars":db.rows("SELECT t,o,h,l,c,v FROM (SELECT * FROM candles WHERE tf='1h' ORDER BY t DESC LIMIT 168) AS bars ORDER BY t"),
             "frames":{tf:db.rows("SELECT t,c FROM (SELECT t,c FROM candles WHERE tf=? ORDER BY t DESC LIMIT 168) AS series ORDER BY t",(tf,)) for tf in FRAMES},
             "seed":db.get("seed"),"depth":json.loads(db.val("SELECT levels FROM books ORDER BY t DESC LIMIT 1") or "[]"),
             "versions":{v["id"]:{**v,"spec":json.loads(v["spec"])} for v in db.rows("SELECT id,created,method,parent,spec FROM versions ORDER BY created DESC LIMIT 180")},
             "gap_reconciliation":db.rows("SELECT status,count(*) AS ranges,sum(found) AS recovered FROM gaps GROUP BY status"),
             "accounts":accounts,"slow_validation":slow_validation(db),
-            "experiments":ex,"archives":loaded,"kill":db.get("kill",False),"rules":cfg,
+            "experiments":ex,"archives":loaded,"kill":kill,"rules":cfg,
             "trades":db.rows("SELECT * FROM fills ORDER BY t DESC LIMIT 160"),
             "signals":db.rows("SELECT * FROM signals ORDER BY t DESC LIMIT 100"),
             "events":db.rows("SELECT t,kind,message FROM events ORDER BY t DESC LIMIT 100"),
@@ -129,7 +143,7 @@ def snapshot(db,t=None):
                       "tape":db.val("SELECT count(*) FROM tape")},
             "queue":db.rows("SELECT kind,state,count(*) AS n FROM jobs GROUP BY kind,state"),
             "budget":{"limit_usd":30,"actual":db.get("billing"),"last_cpu_s":db.get("last_research_cpu_s"),
-                      "archive_budget_mb":cfg["archive_budget_mb"]},"design_cutoff":db.get("design_cutoff"),"stream":db.get("stream"),"rest":db.get("rest"),
+                      "archive_budget_mb":cfg["archive_budget_mb"]},"design_cutoff":db.get("design_cutoff"),"stream":stream,"rest":db.get("rest"),
             "book_study":db.get("book_study"),"holdouts":db.rows("SELECT start_t,end_t,sealed,used FROM cohorts ORDER BY start_t DESC LIMIT 16")}
 
 def reports(db,t):
@@ -140,8 +154,8 @@ def reports(db,t):
         if db.val("SELECT id FROM reports WHERE id=?",(key,)): continue
         start=day-span
         ranks=[]
-        for a in db.rows("SELECT id,role FROM accounts WHERE id NOT LIKE ?",("diagnostic/%",)):
-            m,_=portfolio_metrics(db,a["id"],start,day)
+        for a in db.rows("SELECT id,role FROM accounts WHERE id NOT LIKE ? AND role NOT IN ('diagnostic','diagnostic_done')",("diagnostic/%",)):
+            m,_=portfolio_metrics(db,a["id"],start,day,report_period=True)
             if m: ranks.append({"id":a["id"],"role":a["role"],**m})
         ranks.sort(key=lambda v:-v["net_return"])
         previous=db.val("SELECT body FROM reports WHERE kind=? ORDER BY t DESC LIMIT 1",(kind,))
@@ -151,6 +165,7 @@ def reports(db,t):
         results=[json.loads(x["result"]) for x in db.rows("SELECT result FROM experiments WHERE stage='validation' AND ts>=? AND ts<?",(start,day))]
         best=sorted(results,key=lambda v:-v["score"])[:3]
         body={"start":start,"end":day,"tested":len(results),"qualified":sum(x["passed"] for x in results),"ranking":ranks,
+              "drawdown_basis":"period_start_and_observed_minute_closes",
               "best_validation_scores":[x["score"] for x in best],"regimes":[x["regimes"] for x in best],
               **fill_counts(db,start,day),
               "issues":db.rows("SELECT t,kind,message FROM events WHERE t>=? AND t<? AND kind IN ('error','data_quality','disconnect','archive_retry','archive_budget') ORDER BY t DESC LIMIT 30",(start,day)),

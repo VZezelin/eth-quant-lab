@@ -65,20 +65,47 @@ def quote(t,data):
         raise ValueError("Crossed or unordered book")
     return dict(t=t,u=int(data["lastUpdateId"]),bid=b[0][0],ask=a[0][0],bq=b[0][1],aq=a[0][1],levels=levels)
 
-def portfolio_metrics(db,ident,a=0,b=2**62):
+def portfolio_metrics(db,ident,a=0,b=2**62,*,report_period=False):
     marks=db.rows("SELECT t,equity,eth,usdt,dd FROM marks WHERE version=? AND t>=? AND t<? ORDER BY t",(ident,a,b))
     fills=db.rows("SELECT * FROM fills WHERE version=? AND t>=? AND t<? ORDER BY t",(ident,a,b))
     if not marks: return {},[]
     initial=db.val("SELECT equity FROM marks WHERE version=? AND t<? ORDER BY t DESC LIMIT 1",(ident,a)) or 10000
     m=stats([v["t"] for v in marks],[v["equity"] for v in marks],[v["eth"]>0 for v in marks],fills,initial)
     m.pop("daily_returns",None)
-    m["drawdown"]=max(m["drawdown"],max(v["dd"] for v in marks))
+    # Stored intraminute lows use the account's lifetime high. That peak may
+    # predate the report, so retain it separately from period-close drawdown.
+    from_peak=max(v["dd"] for v in marks)
+    if report_period:
+        m["drawdown_from_account_peak"]=from_peak
+    else:
+        m["drawdown"]=max(m["drawdown"],from_peak)
     m["observed_minutes"]=len(marks)
     m["observed_days"]=len({row["t"]//DAY for row in marks})
     stride=max(1,len(marks)//140)
     selected=marks[::stride]
     if selected[-1]!=marks[-1]: selected.append(marks[-1])
     return m,[[v["t"],v["equity"]] for v in selected]
+
+def cancel_pending(db,ident,a):
+    db.sql("UPDATE signals SET status='cancelled' WHERE version=? AND t=?",(ident,a.pending["t"]))
+    a.pending=None
+    db.sql("UPDATE accounts SET state=? WHERE id=?",(enc(a.__dict__),ident))
+
+
+def stream_boundary(db,state,t):
+    """Invalidate unfilled quantities before REST backfill or a new websocket."""
+    with db.tx():
+        db.set("market_ready",False)
+        db.set("stream",dict(state=state,t=t))
+        cancelled=0
+        for row in db.rows("SELECT id,state FROM accounts ORDER BY id"+(" FOR UPDATE" if db.pg else "")):
+            account=Account(**json.loads(row["state"]))
+            if account.pending:
+                cancel_pending(db,row["id"],account)
+                cancelled+=1
+        if cancelled:
+            db.event("order_cancel",f"Stream boundary: cancelled {cancelled} outstanding paper orders",t)
+
 
 class Arena:
     def __init__(self):
@@ -88,6 +115,7 @@ class Arena:
         t=book["t"]; mid=(book["ask"]+book["bid"])/2
         new=db.get("last_book")
         if new and book["u"]<=new["u"]: return
+        gap=new is None or not 0 <= t-new["t"] <= r.max_age_s*1000
         clean_book={k:v for k,v in book.items() if k!="levels"}
         blocked=db.get("kill",False) or now-t>r.max_age_s*1000 or now<t or not fresh_trade or not db.get("filters_ready",False)
         latest=db.val("SELECT MAX(t) FROM candles WHERE tf='1h' AND t+?<=?",(HOUR,now))
@@ -112,11 +140,9 @@ class Arena:
                 diagnostic=row["id"].startswith("diagnostic/")
                 if diagnostic and (row["role"]!="diagnostic" or t<row["opened"]): continue
                 spec=Spec(**json.loads(row["spec"])); a=Account(**json.loads(row["state"]))
+                if a.pending and (gap or blocked or row["role"]=="retired"):
+                    cancel_pending(db,row["id"],a)
                 if blocked or row["role"]=="retired":
-                    if a.pending:
-                        db.sql("UPDATE signals SET status='cancelled' WHERE version=? AND t=?",(row["id"],a.pending["t"]))
-                        a.pending=None
-                        db.sql("UPDATE accounts SET state=? WHERE id=?",(enc(a.__dict__),row["id"]))
                     # Neither a stale mark nor a paused account contributes coverage.
                     continue
                 else:

@@ -286,6 +286,8 @@ def poll(db,r,boot,clock=now_ms):
     terms = [r.taker_bps,r.slippage_bps,r.participation,r.latency_ms,r.max_position]
     if s["last"] and (s.get("boot") != boot or s.get("terms") != terms):
         reset(s)
+        # Establish a new baseline before computing deltas across live observations.
+        s["last"] = 0
     s["boot"],s["terms"] = boot,terms
     flow = db.row("""SELECT count(*) AS n, sum(qty) AS vol, sum(qty*price) AS dollars,
                     sum(CASE WHEN buyer_maker=0 THEN qty ELSE 0 END) AS buy,

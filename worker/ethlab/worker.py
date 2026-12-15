@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 import requests
 from websockets.sync.client import connect
-from .arena import Arena,quote,review,start_diagnostics
+from .arena import Arena,quote,review,start_diagnostics,stream_boundary
 from .config import DAY,MINUTE,FRAMES,Rules,runtime_url
 from .db import Store,enc,now_ms
 from .market import ArchiveLimit,STREAM,INSERT_BAR,candle,download,exchange_rules,ms,public,rest_tail,save_archive,seed_archives
@@ -40,14 +40,20 @@ def record_error(db,kind,exc):
     except Exception: pass
 
 def sync_rest(db,t):
-    clock=int(public("time")["serverTime"])
-    if abs(clock-now_ms())>8000:
-        db.set("filters_ready",False)
-        raise ValueError("Clock skew")
     last=db.get("rest")
-    if not db.get("filters_ready") or not last or t-last.get("filters_checked",0)>=6*HOUR:
-        db.set("filters",exchange_rules());db.set("filters_ready",True);checked=t
-    else: checked=last["filters_checked"]
+    refresh=not db.get("filters_ready") or not last or t-last.get("filters_checked",0)>=6*HOUR
+    try:
+        clock=int(public("time")["serverTime"])
+        if abs(clock-now_ms())>8000:
+            raise ValueError("Clock skew")
+        if refresh:
+            db.set("filters",exchange_rules());db.set("filters_ready",True);checked=t
+        else: checked=last["filters_checked"]
+    except Exception:
+        # Resume only after the exchange clock and current filters are verified.
+        db.set("filters_ready",False)
+        db.set("market_ready",False)
+        raise
     for tf,width in FRAMES.items():
         previous=db.val("SELECT MAX(t) FROM candles WHERE tf=?",(tf,))
         interval=width*MINUTE
@@ -79,6 +85,16 @@ def tape_headroom(db, capacity):
     # Keep all jobs queued. Resume when the allowance fits an observed daily file.
     smallest = db.val("SELECT min(size) FROM archives WHERE kind='aggTrades'")
     return capacity["tape_bytes"] >= max(1000000, smallest or 0)
+
+
+def archive_status(db, r, t):
+    capacity=archive_capacity(db,r)
+    pending=db.rows("SELECT CASE WHEN substr(id,1,5)='tape/' THEN 'tape' ELSE 'bars' END AS category,"
+                    "count(*) AS n FROM jobs WHERE kind='archive' AND state='ready' GROUP BY 1")
+    return dict(**capacity,tape_allowed=tape_headroom(db,capacity),
+                pending={row["category"]:row["n"] for row in pending},
+                attempts_this_hour=db.get("archive_quota",{}).get(str(t//HOUR),0),
+                hourly_limit=r.archive_jobs_per_hour)
 
 
 def archive_job(db, job, r):
@@ -149,18 +165,24 @@ def batch_tape(db,buffer):
     buffer.clear()
 
 def live(db):
-    backoff=1;arena=Arena()
+    backoff=1
     while not STOP.is_set():
         buffer=[]
         try:
             with connect(STREAM,open_timeout=10,close_timeout=3,ping_interval=20,ping_timeout=15,max_queue=256) as ws:
-                db.set("stream",{"state":"connected","t":now_ms()})
+                arena=Arena()
+                stream_boundary(db,"connected",now_ms())
                 recent=public("trades",symbol="ETHUSDT",limit=1000)
                 buffer.extend((int(v["id"]),ms(v["time"]),float(v["price"]),float(v["qty"]),int(v["isBuyerMaker"])) for v in recent)
                 batch_tape(db,buffer)
-                last_trade=0;last_book=0;flush=now_ms();backoff=1
+                last_trade=0;last_book=0;flush=now_ms()
+                depth_seen=flush
+                depth_id=(db.get("last_book") or {}).get("u",-1)
                 while not STOP.is_set():
                     msg=json.loads(ws.recv(timeout=20)); t=now_ms(); v=msg["data"]
+                    # Trades alone can keep recv() alive indefinitely if depth freezes.
+                    if t-depth_seen>30000:
+                        raise TimeoutError("Order book stopped advancing")
                     if msg["stream"].endswith("@trade"):
                         trade_t=ms(v["T"])
                         if float(v["p"])<=0 or float(v["q"])<=0: continue
@@ -168,7 +190,10 @@ def live(db):
                         last_trade=max(last_trade,trade_t)
                     elif "@depth5" in msg["stream"] and t-last_book>=2000:
                         batch_tape(db,buffer);r=rules(db)
-                        arena.on_book(db,quote(t,v),r,now_ms(),0<=t-last_trade<=r.max_age_s*1000)
+                        book=quote(t,v)
+                        arena.on_book(db,book,r,now_ms(),0<=t-last_trade<=r.max_age_s*1000)
+                        if book["u"]>depth_id:
+                            depth_id=book["u"];depth_seen=t;backoff=1
                         last_book=t
                     elif "@kline" in msg["stream"] and v["k"]["x"]:
                         k=v["k"];row=candle([k["t"],k["o"],k["h"],k["l"],k["c"],k["v"],k["T"],k["q"],k["n"]])
@@ -178,7 +203,8 @@ def live(db):
         except Exception as e:
             try: batch_tape(db,buffer)
             except Exception: pass
-            db.set("stream",{"state":"reconnecting","t":now_ms()});db.set("market_ready",False)
+            stream_boundary(db,"reconnecting",now_ms())
+            log.warning("Spot stream reconnect: %s",type(e).__name__)
             db.event("disconnect",type(e).__name__);STOP.wait(backoff+random.random())
             backoff=min(60,backoff*2)
 
@@ -205,7 +231,11 @@ def notify_reports(db):
     if not token or not chat: return
     for row in db.rows("SELECT * FROM reports WHERE delivery='saved' ORDER BY t LIMIT 2"):
         body=json.loads(row["body"])
-        text=f"ETH Quant Lab · {row['kind']}\n{body['tested']} tested · {body['qualified']} qualified · {body['fills']} virtual fills"
+        working=body.get("working_fills","unknown")
+        refs=body.get("reference_fills","unknown")
+        diagnostic=body.get("diagnostic_fills","unknown")
+        text=(f"ETH Quant Lab · {row['kind']}\n{body['tested']} tested · {body['qualified']} passed validation"
+              f"\nVirtual fills · strategies {working} · references {refs} · diagnostics {diagnostic}")
         for item in body["ranking"][:3]: text+=f"\n{item['id']} {item['net_return']:+.2%} · DD {item['drawdown']:.2%}"
         # Claim before delivery. A timeout remains ambiguous and is never auto-sent twice.
         if db.sql("UPDATE reports SET delivery='sending' WHERE id=? AND delivery='saved'",(row["id"],)).rowcount!=1:continue
@@ -222,7 +252,9 @@ def background(db):
         try:
             expire_observations(db,t,r)
             if t-last_rest>=60000:
-                sync_rest(db,t);last_rest=t
+                last_rest=t
+                try: sync_rest(db,t)
+                except Exception as exc: record_error(db,"rest_sync",exc)
             housekeeping(db,t)
             if t-last_research>=15*MINUTE:
                 reconcile(db,t)
@@ -303,16 +335,18 @@ def forward_sandbox(db):
     from .forward import poll
     while not STOP.is_set():
         cfg=rules(db)
-        result=poll(db,cfg,BOOT)
+        # A short reconnect can happen entirely between sandbox polls.
+        epoch=max(BOOT,db.get("stream",{}).get("t",0))
+        result=poll(db,cfg,epoch)
         if result:
             try:
                 from .coverage import poll as survey
-                survey(db,result["book"],cfg,BOOT)
+                survey(db,result["book"],cfg,epoch)
             except Exception as exc:
                 log.warning("Survey skipped: %s",type(exc).__name__)
             try:
                 from .shorts import poll as synthetic_short
-                synthetic_short(db,result["book"],cfg,BOOT)
+                synthetic_short(db,result["book"],cfg,epoch)
             except Exception as exc:
                 log.warning("Short survey skipped: %s",type(exc).__name__)
         STOP.wait(4)
@@ -329,6 +363,16 @@ def checkpoint_ready(snap, now, boot, started):
             and (snap.get("shorts") or {}).get("asof",0) >= started)
 
 
+def checkpoint_summary(snap):
+    c=snap["counts"]
+    return dict(asof=snap["asof"],heartbeat=snap["heartbeat"]["t"],
+                book=(snap.get("book") or {}).get("t"),spot=snap["spot_status"],
+                tested_today=snap["audit"]["tested"],passed_today=snap["audit"]["passed"],
+                active=c["active"],working_fills=c["working_fills"],
+                reference_fills=c["reference_fills"],diagnostic_fills=c["diagnostic_fills"],
+                unknown_fills=c["unknown_fills"])
+
+
 def publish_checkpoint(db):
     token = os.environ["LAB_SNAPSHOT_TOKEN"]
     leadership = db.get("leader_since", BOOT)
@@ -343,7 +387,7 @@ def publish_checkpoint(db):
                 timeout=(6,50), allow_redirects=False)
             response.raise_for_status()
             if response.status_code!=204: raise ValueError("Unexpected acknowledgment")
-            log.info("Private dashboard checkpoint saved for %s", snap["asof"])
+            print("CHECKPOINT_SAVED",enc(checkpoint_summary(snap)),flush=True)
             STOP.wait(1800)
         except (requests.RequestException, ValueError) as err:
             log.warning("Dashboard delivery failed: %s", type(err).__name__)
@@ -386,7 +430,8 @@ def main():
                 if not all(th.is_alive() for th in threads):raise RuntimeError("Worker thread exited")
                 db.set("heartbeat",dict(t=t,boot=BOOT,mode="paper"))
                 if t-last_publish>=30000:
-                    view=snapshot(db,t)
+                    view=snapshot(db)
+                    view["archive_status"]=archive_status(db,rules(db),view["asof"])
                     db.set("snapshot",view)
                     if not last_publish or view["audit"] != last_audit:
                         print("VALIDATION_AUDIT",enc(view["audit"]),flush=True)
