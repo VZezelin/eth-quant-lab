@@ -238,6 +238,8 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 14), "oi-participation-v1", 3),
     (date(2026, 12, 15), "daily-lag-v1", 3),
     (date(2026, 12, 15), "position-breadth-v1", 3),
+    (date(2026, 12, 16), "settlement-crowding-v1", 3),
+    (date(2026, 12, 16), "mark-excursion-v1", 3),
 )
 
 

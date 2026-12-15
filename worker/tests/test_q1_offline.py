@@ -98,3 +98,27 @@ def test_position_breadth_requires_every_hour_and_both_directions():
     falling.iloc[7] = np.nan
     assert not signal(rising, falling).iloc[7:14].any()
     assert signal(rising, falling).iloc[14]
+
+
+def test_settlement_uses_only_prior_rates_and_original_settlement_hour():
+    from settlement_and_mark_v1 import settlement_event, HOUR
+    t = pd.Series(np.arange(240) * HOUR)
+    rates = pd.DataFrame(dict(calc_time=t.iloc[::8].to_numpy()+500,
+                              last_funding_rate=.0001, funding_interval_hours=8))
+    rates.loc[21,"last_funding_rate"] = .0002
+    hits = settlement_event(t, rates)
+    assert t[hits].tolist() == [21*8*HOUR]
+    assert not settlement_event(t, rates.assign(last_funding_rate=0)).any()
+    with pytest.raises(ValueError):
+        settlement_event(t, rates.iloc[1:])
+
+
+def test_mark_excursion_requires_mark_to_hold_prior_floor():
+    from settlement_and_mark_v1 import mark_event
+    s,f = bars(32)
+    marks = f.copy()
+    marks["low"] = 99.
+    f.loc[[2,24,25,26],"low"] = 98
+    marks.loc[25,"low"] = 98.5
+    f.loc[26,"volume"] = 0
+    assert mark_event(s,f,marks).loc[lambda x:x].index.tolist() == [24]
