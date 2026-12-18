@@ -135,6 +135,40 @@ def trial_family_size(db, group, planned):
 def score(m):
     return min(4.,max(-4.,m.get("sharpe") or 0.))*.10 + m["net_return"] - 1.7*m["drawdown"] - .0001*m["turnover"]
 
+SELECTION = "stress-activity-v3"
+
+
+def stress_rules(r):
+    return replace(r, spread_bps=r.spread_bps*2, slippage_bps=r.slippage_bps*2,
+                   taker_bps=r.taker_bps*1.5, maker_bps=r.maker_bps*1.5)
+
+
+def training_profile(base, stressed, rules):
+    blocks = np.array_split(np.asarray(stressed["daily_returns"], dtype=float), 3)
+    returns = [float(np.prod(1 + block) - 1) for block in blocks]
+    eligible = (base["net_return"] > 0 and min(returns) > 0
+                and max(base["drawdown"], stressed["drawdown"]) < rules.max_drawdown
+                and base["max_closes_30d"] >= rules.paper_min_closes)
+    return dict(protocol=SELECTION, rules=rules.json(), stressed_blocks=returns,
+                stress_drawdown=stressed["drawdown"], parent_eligible=bool(eligible),
+                score=min(returns) - stressed["drawdown"])
+
+
+def training_history(db, start, end, rules):
+    rows = db.rows("SELECT e.result, v.spec FROM experiments e JOIN versions v ON v.id=e.version "
+                   "WHERE e.stage='training' AND e.from_t=? AND e.to_t=? "
+                   "ORDER BY e.ts DESC,e.id DESC LIMIT 80", (start, end))
+    recent, parents = [], set()
+    for row in rows:
+        spec = Spec(**json.loads(row["spec"]))
+        profile = json.loads(row["result"]).get("training_profile") or {}
+        current = profile.get("protocol") == SELECTION and profile.get("rules") == rules.json()
+        recent.append((spec, profile["score"] if current else None))
+        if current and profile["parent_eligible"]:
+            parents.add(spec.id)
+    return recent, parents
+
+
 def perturb(s, factor, train):
     """Vary an effective dimension, including for rules that ignore fast."""
     if factor == 1.:
@@ -242,6 +276,8 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 16), "mark-excursion-v1", 3),
     (date(2026, 12, 19), "coppock-turn-v1", 3),
     (date(2026, 12, 19), "vwap-convergence-v1", 3),
+    (date(2026, 12, 20), "direction-event-v1", 3),
+    (date(2026, 12, 20), "taker-price-split-v1", 3),
 )
 
 
@@ -315,11 +351,7 @@ def evaluate(db,t,r,*,bulk=False):
     x=history(db,"1h",a-WARM*HOUR,cutoff)
     if len(x)<(cutoff-a)/HOUR*.97 or int(x.t.max())<cutoff-4*HOUR:
         return
-    trial_rows=db.rows("SELECT result,version FROM experiments WHERE stage='training' ORDER BY ts DESC,id DESC LIMIT 80")
-    prior=[]
-    for row in trial_rows:
-        spec=json.loads(db.val("SELECT spec FROM versions WHERE id=?",(row["version"],)))
-        prior.append((Spec(**spec),json.loads(row["result"])["score"]))
+    prior, parent_ids = training_history(db, a, train_end, r)
     for s in BASE:
         if db.val("SELECT count(*) FROM experiments WHERE stage='benchmark' AND version=?",(s.id,))==0:
             m,_,_=run(x,s,train_end+EMBARGO,cutoff,r,bench=s.family in ("cash","hold"))
@@ -330,7 +362,7 @@ def evaluate(db,t,r,*,bulk=False):
     if saved is None:
         def draws(key):
             for spec, method, parent in candidates(stable_seed(key), prior, train, count, ml_ok,
-                                                    train.imb.notna().mean() > .97):
+                                                    train.imb.notna().mean() > .97, parent_ids=parent_ids):
                 yield spec.payload(), method, parent
 
         saved = list(draws(batch))
@@ -364,20 +396,35 @@ def evaluate(db,t,r,*,bulk=False):
             if batch.startswith("bulk-"):
                 db.set("screen/"+batch,summary)
                 print(f"BULK_SCREEN {batch} {summary}",flush=True)
+            db.set("selection/" + batch, SELECTION)
             db.set(key,saved)
             db.set("research_pending_batch", {"day": day, "batch": batch})
+    # An interrupted manifest completes under its original admission rules.
+    protocol = db.get("selection/" + batch, "diverse-v2")
+    altered = stress_rules(r)
     multiplicity=trial_family_size(db,batch,len(saved))
     rg=context(x)
+    edges = [cutoff - n * 90 * DAY for n in (3, 2, 1)]
+    windows = [(edge + EMBARGO, edge + 90 * DAY) for edge in edges]
+    # Each validation fold restarts flat, so its benchmarks need the same reset.
+    benchmarks = [
+        {spec.family: run(x, spec, left, right, r, bench=True)[0]["net_return"]
+         for spec in BASE[:2]}
+        for left, right in windows
+    ]
     for payload,method,parent in saved:
         if time.process_time()-start_cpu>r.research_cpu_seconds: return
         s=Spec(**payload)
         if db.val("SELECT count(*) FROM experiments WHERE version=? AND stage='validation'",(s.id,)): continue
-        m,_,_=run(x,s,a,train_end,r)
+        m,_,_=run(train,s,a,train_end,r)
+        training = {**compact(m), "score": score(m)}
+        if protocol == SELECTION:
+            stressed, _, _ = run(train, s, a, train_end, altered)
+            training["training_profile"] = training_profile(m, stressed, r)
         folds=[]; daily=[]; regime_days={"bull":[],"bear":[],"range":[],"volatile":[]}
-        for i in range(3):
-            edge=cutoff-(3-i)*90*DAY
-            left=edge+EMBARGO; right=edge+90*DAY
-            fm,curve,_=run(x,s,left,right,r)
+        for (left, right), benchmark in zip(windows, benchmarks):
+            fm, _, _ = run(x, s, left, right, r)
+            fm["benchmarks"] = benchmark
             folds.append(compact(fm)); daily.extend(fm["daily_returns"])
             ix=x[(x.t>=left)&(x.t<right)].index.to_numpy()
             by=x.loc[ix,"t"].to_numpy()//DAY
@@ -388,7 +435,6 @@ def evaluate(db,t,r,*,bulk=False):
                          cpu_deadline=start_cpu+r.research_cpu_seconds)
         if stress["p_status"]=="cpu_budget":
             return
-        altered=replace(r,spread_bps=r.spread_bps*2,slippage_bps=r.slippage_bps*2,taker_bps=r.taker_bps*1.5,maker_bps=r.maker_bps*1.5)
         sm,_,_=run(x,s,cutoff-90*DAY+EMBARGO,cutoff,altered)
         neighbors=[]
         variants=[perturb(s,factor,train) for factor in (.85,1.15)]
@@ -402,6 +448,9 @@ def evaluate(db,t,r,*,bulk=False):
                 different and min(neighbors)>0 and (stress["lower_return"] or 0)>0 and stress["drawdown95"]<r.max_drawdown)
         wf=walk_forward(x,s,a,cutoff,r)
         passed=passed and wf["positive_folds"]>=2
+        max_closes = max(f["max_closes_30d"] for f in folds)
+        if protocol == SELECTION:
+            passed = passed and max_closes >= r.paper_min_closes
         development = DEVELOPMENT.get(s.id)
         if s.family in HORIZONS:
             passed = (passed and development is not None and development["positive"] and
@@ -409,10 +458,10 @@ def evaluate(db,t,r,*,bulk=False):
         res={"passed":bool(passed),"selection_protocol":"expanding-purged-v1","folds":folds,"monte_carlo":stress,"adjusted_p":adjusted,"multiplicity":multiplicity,
              "regimes":{k:{"days":len(v),"mean_daily":float(np.mean(v)) if v else None} for k,v in regime_days.items()},
              "neighbor_returns":neighbors,"neighbor_ids":[v.id for v in variants],"distinct_neighbors":different,
-             "walk_forward_positive":wf["positive_folds"],"stress_return":sm["net_return"],"engine":ENGINE,"search_protocol":"diverse-v2","rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
+             "walk_forward_positive":wf["positive_folds"],"stress_return":sm["net_return"],"engine":ENGINE,"search_protocol":protocol,"rules":r.json(),"score":float(np.mean([score(f) for f in folds]))}
         with db.tx():
             register(db,s,method,parent,t)
-            record(db,s,"training",a,train_end,{**compact(m),"score":score(m)},t,batch)
+            record(db,s,"training",a,train_end,training,t,batch)
             record(db,s,"walk_forward",a,cutoff,wf,t,batch)
             record(db,s,"validation",train_end+EMBARGO,cutoff,res,t,batch)
         print("VALIDATION_RESULT", enc({
@@ -421,6 +470,12 @@ def evaluate(db,t,r,*,bulk=False):
             "closes": sum(f["closes"] for f in folds),
             "turnover": [f["turnover"] for f in folds],
             "fees": [f["fees"] for f in folds],
+            "search_protocol": protocol, "max_closes_30d": max_closes,
+            "benchmarks": benchmarks,
+            "parent_eligible": training.get("training_profile", {}).get("parent_eligible"),
+            "half_spread_usdt": [f["half_spread_usdt"] for f in folds],
+            "slippage_usdt": [f["slippage_usdt"] for f in folds],
+            "rounding_usdt": [f["rounding_usdt"] for f in folds],
             "worst_dd": max(f["drawdown"] for f in folds),
             "stress": sm["net_return"], "worst_neighbor": min(neighbors), "distinct_neighbors": different,
             "walk_forward_positive": wf["positive_folds"], "trials": multiplicity,

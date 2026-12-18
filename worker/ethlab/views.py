@@ -3,7 +3,7 @@ from datetime import datetime,timezone
 from .config import DAY,MINUTE,FRAMES,Rules
 from .db import enc,now_ms
 from .arena import portfolio_metrics
-from .research import SLOW_STUDIES,bulk_available
+from .research import SELECTION, SLOW_STUDIES, bulk_available
 from .perpetual import KEY as PERP_KEY
 
 
@@ -67,6 +67,8 @@ def validation_audit(db, t, rows, limit):
             "drawdown_95": mc.get("drawdown95") is not None and mc["drawdown95"]<dd,
             "adjusted_p": v["adjusted_p"]<.05,
         }
+        if v.get("search_protocol") == SELECTION:
+            checks["paper_activity"] = max(f["max_closes_30d"] for f in v["folds"]) >= v["rules"]["paper_min_closes"]
         if "walk_forward_positive" in v:
             checks["walk_forward"] = v["walk_forward_positive"]>=2
         if "distinct_neighbors" in v:

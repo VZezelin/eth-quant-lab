@@ -145,3 +145,28 @@ def test_vwap_discount_requires_closing_parity_and_volume():
     prices.loc[4, "quote_volume"] *= 2
     with pytest.raises(ValueError, match="price range"):
         vwap_convergence(spot, prices)
+
+
+def test_direction_event_is_causal_and_needs_rearming():
+    from direction_and_taker_v1 import direction_event
+    spot, _ = bars(10)
+    spot["c"] = [101., 100., 101., 104., 103., 105., 102., 104., 97., 100.]
+    spot.loc[8, "v"] = 0.
+    hits = direction_event(spot)
+    assert list(np.flatnonzero(hits)) == [2, 7]
+    assert hits.iloc[:6].equals(direction_event(spot.iloc[:6]))
+
+
+def test_price_split_requires_both_markets_and_complete_windows():
+    from direction_and_taker_v1 import taker_price_split
+    spot, prices = bars(8)
+    takers = pd.DataFrame(dict(t=spot.t, buy_base=10000., buy_quote=1001000.))
+    prices = prices.assign(quote_volume=spot.q, taker_buy_volume=10000.,
+                           taker_buy_quote_volume=999000.)
+    assert not taker_price_split(spot, prices.assign(taker_buy_quote_volume=1000000.), takers).any()
+    takers.loc[3, ["buy_base", "buy_quote"]] = 0.
+    assert list(np.flatnonzero(taker_price_split(spot, prices, takers))) == [2, 6, 7]
+    with pytest.raises(ValueError, match="timestamps"):
+        taker_price_split(spot, prices, takers.iloc[1:])
+    with pytest.raises(ValueError, match="volumes"):
+        taker_price_split(spot, prices, takers.assign(buy_base=25000.))

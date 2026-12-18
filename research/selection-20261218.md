@@ -1,0 +1,11 @@
+# Training selection v3 · registered 18 December 2026
+
+The worker will evaluate each new candidate on the same hourly training interval at base costs and with fees multiplied by 1.5 and both spread and slippage doubled. Use the existing delayed simulator. Divide the stressed daily returns in chronological order into three equal-count blocks (earlier blocks receive any extra days). Compound each separately, with the simulated account running continuously. Rank by the weakest stressed block return less stressed drawdown. Training only. Neither validation nor control P&L is a model input.
+
+Only candidates with positive net training, positive return in every stressed block, acceptable base and stressed drawdown, and the configured minimum of actual closes in at least one trailing 30-day training window may seed mutations. Rank the learned proposals using scored training observations, including unsuccessful ones. Continue sampling underrepresented families if no parents qualify. Use only profiles from the same rule settings and training range. Never backfill scores from historical validations.
+
+For new standard validation batches, record maximum closed cycles over (t−30 days,t] independently per fold. Require the configured paper activity minimum in at least one individual fold before allocating a control. Apply existing risk, validation, multiplicity, walk-forward, control and paper gates. Preserve pending manifests. Execution attribution uses the same fills, separating fees, market-order spread, slippage and tick rounding. Passive trade prices are retained, without estimating hypothetical maker improvement. These are diagnostics on the same candidate, with no additional parameter search.
+
+## Accounting check
+
+Reconciled the existing daily-lag, settlement-crowding and mark-excursion spot replays on the pinned Q1 archives against both their base and higher-cost JSON records. All six matched in net, drawdown, close count, maximum rolling 30-day closes, fees, spread, slippage, rounding and total execution costs (absolute tolerance 1e-8). This is a regression check on previously booked trials, with zero additional selection draws. The two new rules remain unscored until their own reservations.

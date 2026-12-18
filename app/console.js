@@ -116,6 +116,7 @@ function ValidationAudit({audit}){
  const checks={positive_folds:"Two profitable periods",closed_trades:"At least 12 closed trades",
   drawdown:"Drawdown limit",cost_stress:"Positive return under higher costs",neighbor_returns:"Profitable neighboring rules",
   lower_return:"Positive lower return bound",drawdown_95:"Simulated drawdown limit",adjusted_p:"Adjusted significance",
+  paper_activity:"Paper trade minimum in a rolling 30-day window",
   walk_forward:"Two profitable walk-forward periods",distinct_neighbors:"Two distinct neighboring rules"};
  const failures=Object.entries(audit.failed_checks).sort((a,b)=>b[1]-a[1]);
  return <Box title="Validation checks" extra={stamp(audit.day).slice(0,10)+" UTC"}>

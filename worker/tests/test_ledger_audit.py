@@ -168,6 +168,11 @@ def test_fresh_worker_resumes_and_finishes_one_batch_only(tmp_path,monkeypatch):
     rows=db.rows("SELECT version,result FROM experiments WHERE stage='validation'")
     assert len(rows)==8 and {x["version"] for x in rows}=={Spec(**s).id for s,_,_ in saved}
     assert all(not json.loads(x["result"])["passed"] for x in rows)
+    for row in rows:
+        result = json.loads(row["result"])
+        assert result["search_protocol"] == research.SELECTION
+        assert all(f["benchmarks"]["cash"] == 0 and f["benchmarks"]["hold"] < 0
+                   for f in result["folds"])
     assert db.get("research_pending_batch") is None
     assert db.val("SELECT count(*) FROM cohorts")==0
     db.close()

@@ -51,6 +51,10 @@ def rule_key(spec):
         params.pop("fast")
     if spec.family in ("atr", "adx", "rsi", "grid", "imbalance") and spec.gate in ("none", "quiet"):
         params.pop("slow")
+    if spec.family == "volume" and spec.gate in ("volume", "liquid"):
+        # Both predicates impose a strict lower bound on the same volume ratio.
+        params["level"] = max(spec.level, .9 if spec.gate == "volume" else .5)
+        params["gate"] = "none"
     return json.dumps(params, sort_keys=True)
 
 
@@ -244,14 +248,20 @@ def targets(x,s):
     gate={"none":True,"volume":vol>.9,"trend":ema>slow,"quiet":atr/c<.017,"liquid":vol>.5}[s.gate]
     return out.where(gate,0) .fillna(0).clip(0,1) if s.gate!="none" else out.fillna(0).clip(0,1)
 
-def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
+def candidates(seed,previous,train,count,ml_ok=False,book_ok=False,*,parent_ids=None):
     """Mutate/cross parents and maximize a Gaussian-process upper confidence bound on train scores."""
     rng=np.random.default_rng(seed)
     families=[f for f in FAMILIES if (f!="ml" or ml_ok) and (f!="imbalance" or book_ok)]
     family_counts = {name: sum(s.family == name for s, _ in previous) for name in families}
     least_tested = min(family_counts.values())
     explore = str(rng.choice([name for name in families if family_counts[name] == least_tested]))
-    previous=sorted(previous,key=lambda r:r[1],reverse=True)[:36]
+    # Unscored historical versions still contribute to family diversity.
+    scored = sorted((row for row in previous if row[1] is not None),
+                    key=lambda row: row[1], reverse=True)
+    parents = [spec for spec, _ in scored
+               if spec.family in families and spec.family not in ("ml", "imbalance")
+               and (parent_ids is None or spec.id in parent_ids)][:5]
+    previous = scored[:36]
     def draw(family=None):
         f=int(rng.choice([4,6,8,12,16,24]))
         n=int(rng.choice([32,48,64,96,120]))
@@ -277,12 +287,11 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False):
         s=pool[ranks[i]]
         method="bayesian" if previous else "seed"
         parent=None
-        if previous and i%3==1:
-            p=previous[int(rng.integers(min(5,len(previous))))][0]
-            if p.family not in ("ml","imbalance",*FIXED_STUDIES):
-                s=replace(s,family=p.family,fast=p.fast,gate=p.gate,weights=(),order=p.order)
-                parent=p.id
-                method="genetic"
+        if parents and i%3==1:
+            p = parents[int(rng.integers(len(parents)))]
+            s = replace(s, family=p.family, fast=p.fast, gate=p.gate, weights=(), order=p.order)
+            parent = p.id
+            method = "genetic"
         if i == count - 1:
             s, method, parent = exploration, "family_exploration", None
         yield s,method,parent

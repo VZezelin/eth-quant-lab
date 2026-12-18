@@ -109,9 +109,17 @@ def stats(times,eq,exposure,fills,initial=SEED_CASH):
                 turnover=sum(f["price"]*f["qty"] for f in fills)/initial,
                 exposure=float(np.mean(exposure)),daily_returns=dr.tolist())
 
+def rolling_closes(fills):
+    """Count only completed positions in the half-open window (t-30d, t]."""
+    closed = np.array([f["t"] for f in fills if f.get("pnl") is not None], dtype=np.int64)
+    starts = np.searchsorted(closed, closed - 30 * DAY, side="right")
+    return int(np.max(np.arange(1, len(closed) + 1) - starts, initial=0))
+
+
 def simulate(x,signal,s,r,*,benchmark=False):
     """Close decisions. First eligible bar open strictly after latency; conservative maker proxy from the bar after placement."""
     a=Account(); fills=[]; eq=[]; pos=[]; times=[]
+    spread_cost = slippage_cost = rounding_cost = 0.
     opens=x.o.to_numpy(); closes=x.c.to_numpy(); highs=x.h.to_numpy(); lows=x.l.to_numpy()
     volumes=x.v.to_numpy(); ts=x.t.to_numpy(dtype=np.int64); targets=np.asarray(signal,dtype=float)
     if len(ts)<2: return {},[],[]
@@ -127,7 +135,15 @@ def simulate(x,signal,s,r,*,benchmark=False):
             maker=p["kind"]=="limit"; spread=opens[i]*r.spread_bps/20000
             f=fill(a,p,t+dt-1 if maker else t,opens[i]-spread,opens[i]+spread,
                    volumes[i] if maker else volumes[max(0,i-1)],r,low=lows[i] if maker else None,high=highs[i] if maker else None)
-            if f: fills.append(f)
+            if f:
+                fills.append(f)
+                if not maker:
+                    side = p["side"]
+                    quote = opens[i] + side * spread
+                    impact = quote * r.slippage_bps / 10000
+                    spread_cost += f["qty"] * spread
+                    slippage_cost += f["qty"] * impact
+                    rounding_cost += f["qty"] * (side * (f["price"] - quote) - impact)
             a.pending=None
         px=closes[i]; at=t+dt-1
         target,reason=(float(targets[i]),"strategy allocation") if benchmark else a.risk(at,px,vol[i],r,float(targets[i]))
@@ -137,4 +153,8 @@ def simulate(x,signal,s,r,*,benchmark=False):
             a.pending=plan(a,target,px,at,s,reason,r)
         eq.append(a.equity(px)); pos.append(a.qty*px>=r.min_notional); times.append(at); prev=t
     met=stats(times,eq,pos,fills)
+    met.update(max_closes_30d=rolling_closes(fills),
+               half_spread_usdt=float(spread_cost), slippage_usdt=float(slippage_cost),
+               rounding_usdt=float(rounding_cost),
+               execution_cost_usdt=float(met["fees"] + spread_cost + slippage_cost + rounding_cost))
     return met,[[int(t),float(v)] for t,v in zip(times,eq)],fills
