@@ -240,6 +240,8 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 15), "position-breadth-v1", 3),
     (date(2026, 12, 16), "settlement-crowding-v1", 3),
     (date(2026, 12, 16), "mark-excursion-v1", 3),
+    (date(2026, 12, 19), "coppock-turn-v1", 3),
+    (date(2026, 12, 19), "vwap-convergence-v1", 3),
 )
 
 

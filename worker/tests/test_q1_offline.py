@@ -122,3 +122,26 @@ def test_mark_excursion_requires_mark_to_hold_prior_floor():
     marks.loc[25,"low"] = 98.5
     f.loc[26,"volume"] = 0
     assert mark_event(s,f,marks).loc[lambda x:x].index.tolist() == [24]
+
+
+def test_coppock_first_upturn_while_still_below_zero():
+    from coppock_and_vwap_v1 import coppock_turn
+    spot, _ = bars(52)
+    spot["c"] = 100 - np.minimum(np.arange(52), 30)
+    hits = coppock_turn(spot)
+    assert hits[hits].index.tolist() == [31]
+    assert coppock_turn(spot.iloc[:32]).equals(hits.iloc[:32])
+
+
+def test_vwap_discount_requires_closing_parity_and_volume():
+    from coppock_and_vwap_v1 import vwap_convergence
+    spot, prices = bars(5)
+    prices["quote_volume"] = prices.volume * 99.8
+    prices["low"] = 99.
+    prices.loc[1, "close"] = 99.9
+    prices.loc[2, "quote_volume"] = prices.volume.iloc[2] * 100
+    spot.loc[3, ["v", "q"]] = 0.
+    assert vwap_convergence(spot, prices).tolist() == [True, False, False, False, True]
+    prices.loc[4, "quote_volume"] *= 2
+    with pytest.raises(ValueError, match="price range"):
+        vwap_convergence(spot, prices)

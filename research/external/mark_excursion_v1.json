@@ -1,0 +1,173 @@
+{
+  "study": "mark-excursion-v1",
+  "archives": {
+    "spot-2024-01": "1fdb3a8fa6b77ef30ef17ed4b71b184172ef1f812d83bd0f50bbd08e71a92057",
+    "klines-2024-01": "2f3d1a6d9292f13b1d6cf86716cbda5b3f6119a310daed1dde5ee3d0d71e2fab",
+    "markPriceKlines-2024-01": "69cbd7f53ebf1ce8f7a10181830a931e08e843d7ce0060e9f173f932f3b7510a",
+    "fundingRate-2024-01": "5a71469b0b363886df904e784dddefc484dd943334b1fb7454713ce4ed715a4b",
+    "spot-2024-02": "f080ff288b2f7e85e78c5370a8a3258b93f85531ff96b4131c1b7889649a8ba4",
+    "klines-2024-02": "bde9a1b0824b212ef6cea97065543fda0fc57c33479709d34e5db995fc79af01",
+    "markPriceKlines-2024-02": "365bf9687593496872696454674a4a73183112bddcd1c894b000f6a66943a9db",
+    "fundingRate-2024-02": "915fad950c48935f3875d88992b8d78290bc8a6fada44408e3ed14aef9a56670",
+    "spot-2024-03": "4eb16ab0c5db15e5e0d77827f5c19c215c7ce601a5501d9563b75bda7602f46e",
+    "klines-2024-03": "24af0ecf9db1953e8c83e94823f4aae368ff70ba54106ef121c204cb046f9e41",
+    "markPriceKlines-2024-03": "2e04fe5bc9bfba00ae5d5bf74cccd2cc74c86a64923600715f309a1f20ff316c",
+    "fundingRate-2024-03": "e9c1d0f3e7e3b493277c7f826afb223482d56bdc7611144d398ac10e47307907"
+  },
+  "status": "development",
+  "trials": 51986,
+  "screen": {
+    "spot": "reject",
+    "long": "reject",
+    "short": "reject"
+  },
+  "failures": {
+    "spot": [
+      "activity_30d",
+      "net",
+      "stress",
+      "statistics"
+    ],
+    "long": [
+      "activity_90d",
+      "net",
+      "stress",
+      "statistics"
+    ],
+    "short": [
+      "activity_90d",
+      "net",
+      "stress",
+      "statistics"
+    ]
+  },
+  "benchmarks": {
+    "cash": {
+      "net_return": 0.0,
+      "drawdown": 0.0,
+      "closes": 0,
+      "fees": 0,
+      "execution_cost_usdt": 0.0,
+      "gross_same_fills": 0.0,
+      "max_closes_30d": 0,
+      "open_at_end": false
+    },
+    "hold": {
+      "net_return": 0.5800537302779998,
+      "drawdown": 0.23546655307149333,
+      "closes": 0,
+      "fees": 9.989982220000002,
+      "execution_cost_usdt": 14.497862220001815,
+      "gross_same_fills": 0.5815035165,
+      "max_closes_30d": 0,
+      "open_at_end": true
+    }
+  },
+  "rules": {
+    "mark-excursion-v1": {
+      "events": 5,
+      "spot": {
+        "net_return": -0.007429838408300249,
+        "drawdown": 0.012433330853260816,
+        "closes": 5,
+        "fees": 35.011431083000005,
+        "execution_cost_usdt": 50.834495082999936,
+        "gross_same_fills": -0.0023463889000002553,
+        "max_closes_30d": 3,
+        "open_at_end": false,
+        "half_spread_usdt": 5.25171096405,
+        "slippage_usdt": 10.503422983975005,
+        "rounding_usdt": 0.06793005197492441,
+        "risk_breach": false,
+        "max_closes_90d": 5
+      },
+      "stress": {
+        "net_return": -0.010745548336949629,
+        "drawdown": 0.015073674510456603,
+        "closes": 5,
+        "fees": 52.443388369500006,
+        "execution_cost_usdt": 83.98218636949954,
+        "gross_same_fills": -0.0023473296999996732,
+        "max_closes_30d": 3,
+        "open_at_end": false,
+        "half_spread_usdt": 10.4886655143,
+        "slippage_usdt": 20.977335253793463,
+        "rounding_usdt": 0.07279723190607257,
+        "risk_breach": false,
+        "max_closes_90d": 5
+      },
+      "spot_lower": -0.01880486219630418,
+      "spot_status": "rejection_certain",
+      "adjusted_p_upper": 1.0,
+      "spot_drawdown95": 0.020044778066038133,
+      "long": {
+        "net_pct": -0.25795159473380735,
+        "dd_pct": 0.4221706308373707,
+        "closed": 5,
+        "truncated": false,
+        "funding_usdt": -0.29752969338329205,
+        "fees": 9.94860978,
+        "half_spread_usdt": 1.49229144,
+        "slippage_usdt": 4.9743048000000005,
+        "rounding_usdt": 0.01396375999957354,
+        "execution_cost_usdt": 16.429169779999576,
+        "gross_usdt": -9.068459999999922,
+        "max_closes_30d": 3,
+        "max_closes_90d": 5,
+        "stress": {
+          "net_pct": -0.37173150102213226,
+          "dd_pct": 0.5126511894191554,
+          "closed": 5,
+          "truncated": false,
+          "funding_usdt": -0.29700671721208005,
+          "fees": 14.889593385000001,
+          "half_spread_usdt": 2.977916214,
+          "slippage_usdt": 9.92638738,
+          "rounding_usdt": 0.020046405999853505,
+          "execution_cost_usdt": 27.813943384999853,
+          "gross_usdt": -9.062199999999923,
+          "max_closes_30d": 3,
+          "max_closes_90d": 5
+        },
+        "adjusted_p_upper": 1.0,
+        "lower_return": -0.005694426146272896,
+        "drawdown95": 0.005882984969882562,
+        "p_status": "rejection_certain"
+      },
+      "short": {
+        "net_pct": -0.07063179726617408,
+        "dd_pct": 0.2604800559700027,
+        "closed": 5,
+        "truncated": false,
+        "funding_usdt": 0.29752969338329205,
+        "fees": 9.94860942,
+        "half_spread_usdt": 1.49229144,
+        "slippage_usdt": 4.9743048000000005,
+        "rounding_usdt": 0.013963759999272497,
+        "execution_cost_usdt": 16.429169419999276,
+        "gross_usdt": 9.068459999999922,
+        "max_closes_30d": 3,
+        "max_closes_90d": 5,
+        "stress": {
+          "net_pct": -0.18454712037792032,
+          "dd_pct": 0.3244273672504572,
+          "closed": 5,
+          "truncated": false,
+          "funding_usdt": 0.29700671721208005,
+          "fees": 14.889568755,
+          "half_spread_usdt": 2.977916214,
+          "slippage_usdt": 9.92638738,
+          "rounding_usdt": 0.020046406000055868,
+          "execution_cost_usdt": 27.813918755000053,
+          "gross_usdt": 9.062199999999923,
+          "max_closes_30d": 3,
+          "max_closes_90d": 5
+        },
+        "adjusted_p_upper": 1.0,
+        "lower_return": -0.0027699942314424074,
+        "drawdown95": 0.0031942207862251434,
+        "p_status": "rejection_certain"
+      }
+    }
+  }
+}
