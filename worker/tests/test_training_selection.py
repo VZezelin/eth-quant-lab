@@ -86,4 +86,8 @@ def test_future_reservations_share_quota_and_survive_repeat():
     assert reserve_external(db, day+1, 6) == 6
     assert reserve_external(db, day+1, 96) == 6
     assert db.get("outside_trials") == 123
+    assert reserve_external(db, day+2, 2) == 0
+    assert reserve_external(db, day+2, 3) == 3
+    assert reserve_external(db, day+2, 96) == 3
+    assert db.get("outside_trials") == 126
     db.close()
