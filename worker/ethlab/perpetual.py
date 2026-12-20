@@ -1,19 +1,20 @@
 """Read-only ETHUSDT perpetual research. One frozen rule, three directions."""
 import hashlib
 import calendar
+import os
+import math
 import requests
 import numpy as np
 import pandas as pd
-from .config import DAY, MINUTE
+from .config import DAY, MINUTE, Rules, SEED_CASH
+from .db import enc, now_ms
 from .market import zipped_rows
 
 HOUR = 60 * MINUTE
 ROOT = "https://data.binance.vision/data/futures/um/monthly"
-API = "https://fapi.binance.com/fapi/v1/"
 KEY = "perp-reclaim-v1"
 MODES = ("long", "short", "both")
 COST = .00165  # Per side: 10 bps fee, 1.5 half-spread, 5 slippage.
-MONTHS = [f"2025-{month:02}" for month in range(1,13)]
 
 def archive(kind, month):
     suffix = "" if kind == "fundingRate" else "/1h"
@@ -35,13 +36,17 @@ def history(month):
     rates = archive("fundingRate",month)
     def stamp(x):
         return int(x) if int(x)<10**14 else int(x)//1000
-    data = [[stamp(b[0]), *map(float,b[1:5])] for b in bars]
-    df = pd.DataFrame(data,columns=["t","o","h","l","c"]).set_index("t")
+    data = [[stamp(b[0]), *map(float,b[1:6])] for b in bars]
+    df = pd.DataFrame(data,columns=["t","o","h","l","c","v"]).set_index("t")
     first = int(pd.Timestamp(month+"-01",tz="UTC").timestamp()*1000)
     hours = calendar.monthrange(int(month[:4]),int(month[5:]))[1]*24
     expected = np.arange(first,first+hours*HOUR,HOUR)
     if not np.array_equal(df.index,expected) or [stamp(b[0]) for b in marks]!=list(expected):
         raise ValueError("Incomplete futures price history")
+    if (not np.isfinite(df.to_numpy()).all() or (df <= 0).any().any()
+            or (df.h < df[["o", "c"]].max(axis=1)).any()
+            or (df.l > df[["o", "c"]].min(axis=1)).any()):
+        raise ValueError("Invalid perpetual prices or volume")
     df["fund"] = 0.
     if not rates:
         raise ValueError("Missing funding")
@@ -52,7 +57,10 @@ def history(month):
             raise ValueError("Unexpected funding schedule")
         seen.add(tick)
         # Hour-open mark approximates settlement mark at the funding timestamp.
-        df.loc[tick,"fund"] = float(rate)*float(marks[(tick-first)//HOUR][1])
+        mark = float(marks[(tick-first)//HOUR][1])
+        if not math.isfinite(mark) or mark <= 0 or not math.isfinite(float(rate)):
+            raise ValueError("Invalid settlement")
+        df.loc[tick, "fund"] = float(rate) * mark
     if max(np.diff([first-HOUR]+sorted(seen)+[first+hours*HOUR]))>9*HOUR:
         raise ValueError("Funding gap")
     return df
@@ -74,81 +82,144 @@ def signals(df):
     ss[(regime>=0)|(x.c>avg)]=0
     return ls.ffill().fillna(0).to_numpy(),ss.ffill().fillna(0).to_numpy()
 
-def replay(df,start,end):
-    long,short = signals(df)
-    idx = np.flatnonzero((df.index>=start)&(df.index<end))
+def replay(df, start, end):
+    """Monthly diagnostics only. Keep the old qualification ledger sealed."""
+    rules = Rules()
+    long, short = signals(df)
+    idx = np.flatnonzero((df.index >= start) & (df.index < end))
+    volatility = df.c.pct_change(fill_method=None).rolling(24).std()
     output = {}
-    for mode,sig in zip(MODES,(long,short,long+short)):
-        cash=peak=10000.
-        qty=draw=0.
-        trades=0
+    for mode, signal in zip(MODES, (long, short, long + short)):
+        cash = peak = day_open = SEED_CASH
+        qty = draw = costs = funding = 0.
+        trades = 0
+        halted = False
         for i in idx:
-            price=float(df.o.iloc[i])
-            cash-=qty*float(df.fund.iloc[i])
-            side=int(sig[i-1]) if i else 0
-            if side!=np.sign(qty):
-                trades+=int(qty!=0)
-                cash-=abs(qty)*price*COST
-                qty=side*max(0,cash)/(price*(1+COST))
-                cash-=abs(qty)*price*COST
-            next_px=float(df.o.iloc[i+1]) if i+1<len(df) and i!=idx[-1] else float(df.c.iloc[i])
-            cash+=qty*(next_px-price)
-            if i==idx[-1]:
-                cash-=abs(qty)*next_px*COST
-                trades+=int(qty!=0)
-            peak=max(peak,cash)
-            draw=max(draw,1-cash/peak)
-        output[mode]=dict(net=round(cash/10000-1,5),dd=round(draw,5),closed=trades)
+            price = float(df.o.iloc[i])
+            if df.index[i] % DAY == 0:
+                day_open = cash
+            transfer = -qty * float(df.fund.iloc[i])
+            cash += transfer
+            funding += transfer
+            side = int(signal[i-2]) if i >= 2 else 0
+            if side != np.sign(qty):
+                trades += int(qty != 0)
+                exit_cost = abs(qty) * price * COST
+                costs += exit_cost
+                cash -= exit_cost
+                qty = 0.
+                if side and i and volatility.iloc[i-1] <= rules.vol_ceiling:
+                    capacity = rules.participation * float(df.v.iloc[i-1])
+                    size = min(capacity, rules.max_qty, .10 * max(0, cash) / (price * (1 + COST)))
+                    size = math.floor(size * 1000) / 1000
+                    if size * price >= rules.min_notional:
+                        qty = side * size
+                        entry_cost = size * price * COST
+                        costs += entry_cost
+                        cash -= entry_cost
+            low, high = float(df.l.iloc[i]), float(df.h.iloc[i])
+            extremes = (qty * (low - price), qty * (high - price))
+            peak = max(peak, cash + max(extremes))
+            trough = cash + min(extremes)
+            draw = max(draw, 1 - trough / peak)
+            if draw >= rules.max_drawdown or trough <= day_open * (1 - rules.daily_loss):
+                halted = True
+                break
+            last = i == idx[-1]
+            mark = float(df.c.iloc[i]) if last else float(df.o.iloc[i+1])
+            cash += qty * (mark - price)
+            if last:
+                exit_cost = abs(qty) * mark * COST
+                costs += exit_cost
+                cash -= exit_cost
+                draw = max(draw, 1 - cash / peak)
+                halted = draw >= rules.max_drawdown or cash <= day_open * (1 - rules.daily_loss)
+        output[mode] = dict(net=None if halted else round(cash / SEED_CASH - 1, 6),
+                            dd=round(draw, 6), closed=trades, risk_breach=bool(halted),
+                            costs_usdt=costs, funding_usdt=funding, qualifying=False)
     return output
 
-def observe(db,t):
-    # Freeze a prospective shadow observation at the first live bid/ask of each hour.
-    def get(endpoint,**params):
-        res=requests.get(API+endpoint,params=dict(symbol="ETHUSDT",**params),timeout=(4,8))
-        if not res.ok:
-            print("PERP_FEED_STATUS",endpoint,res.status_code,flush=True)
-        res.raise_for_status()
-        return res.json()
-    bars=get("klines",interval="1h",limit=200)
-    rows=[[int(b[0]),*map(float,b[1:5])] for b in bars if int(b[6])<t]
-    df=pd.DataFrame(rows,columns=["t","o","h","l","c"]).set_index("t")
-    if len(df)<120 or df.index[-1]!=t//HOUR*HOUR-HOUR or not np.all(np.diff(df.index)==HOUR):
-        raise ValueError("Stale perpetual feed")
-    bidask=get("ticker/bookTicker")
-    bid,ask=float(bidask["bidPrice"]),float(bidask["askPrice"])
-    if not 0<bid<=ask or abs(t-int(bidask["time"]))>60000:
-        raise ValueError("Stale perpetual quote")
-    l,s=signals(df)
-    state=db.get(KEY+"/accounts",{})
-    last=state.get("t",t)
-    funding=get("fundingRate",startTime=last+1,endTime=t,limit=1000) if last<t else []
-    if len(funding)>=1000:
-        raise ValueError("Funding catch-up requires pagination")
-    mid=(bid+ask)/2
-    record=dict(t=t,bid=bid,ask=ask,long=int(l[-1]),short=int(s[-1]),fills={})
-    for mode,side in zip(MODES,(int(l[-1]),int(s[-1]),int(l[-1]+s[-1]))):
-        acc=state.get(mode,dict(balance=10000.,qty=0.,peak=10000.,halt=False))
-        qty=acc["qty"]
-        balance=acc["balance"]+qty*(mid-state.get("mid",mid))
-        funding_cost=sum(qty*float(z["fundingRate"])*float(z["markPrice"]) for z in funding if last<int(z["fundingTime"])<=t)
-        balance-=funding_cost
-        peak=max(acc["peak"],balance)
-        halt=acc["halt"] or balance<=peak*.86
-        if halt: side=0
-        if side!=np.sign(qty):
-            target=side*max(0,balance)/(mid*(1+COST))
-            delta=target-qty
-            fill_px=ask*1.0005 if delta>0 else bid*.9995
-            fee=abs(delta)*fill_px*.001
-            balance-=delta*(fill_px-mid)+fee
-            record["fills"][mode]=dict(delta=delta,price=fill_px,fee=fee)
-            qty=target
-        state[mode]=dict(balance=balance,qty=qty,peak=peak,halt=halt,funding=funding_cost)
-    state.update(t=t,mid=mid)
+
+# Only market measurements go into this ledger. Legacy shadow balances stay isolated.
+FEED = "ethusdt-usdm-sample-v1"
+COLLECTOR = "https://eth-quant-lab.vercel.app/api/perp-observation"
+SAMPLE_INTERVAL = 5 * MINUTE
+
+
+def validate_sample(sample, now, max_age_s):
+    def positive(value):
+        return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+    if sample["symbol"] != "ETHUSDT":
+        raise ValueError("Unexpected futures contract")
+    for key in ("sampled", "t", "markTime"):
+        stamp = sample[key]
+        if type(stamp) is not int or not -1000 <= now - stamp <= max_age_s * 1000:
+            raise ValueError("Stale perpetual observation")
+    if not all(positive(sample[key]) for key in ("bid", "ask", "bidQty", "askQty", "mark", "index")):
+        raise ValueError("Invalid perpetual quote")
+    if sample["bid"] >= sample["ask"]:
+        raise ValueError("Crossed futures book")
+    bar = sample["bar"]
+    if (bar["t"] != now // HOUR * HOUR - HOUR
+            or not all(positive(bar[k]) for k in ("open", "high", "low", "close", "volume"))
+            or not bar["low"] <= min(bar["open"], bar["close"])
+            or not max(bar["open"], bar["close"]) <= bar["high"]):
+        raise ValueError("Invalid closed futures bar")
+    rates = sample["funding"]
+    if not rates or len(rates) > 4:
+        raise ValueError("Missing funding history")
+    previous = None
+    for item in rates:
+        stamp = item["t"]
+        if (type(stamp) is not int or stamp > now or not positive(item["mark"])
+                or type(item["rate"]) not in (int, float) or not math.isfinite(item["rate"])
+                or (previous is not None and not 0 < stamp - previous <= 9 * HOUR)):
+            raise ValueError("Invalid funding history")
+        previous = stamp
+    if now - previous > 9 * HOUR:
+        raise ValueError("Stale funding")
+
+
+def observe(db, t):
+    token = os.environ["LAB_SNAPSHOT_TOKEN"]
+    response = requests.post(COLLECTOR, headers={"Authorization": "Bearer " + token},
+                             timeout=(5, 25), allow_redirects=False)
+    response.raise_for_status()
+    if response.status_code != 200 or len(response.content) > 8192:
+        raise ValueError("Invalid sample response")
+    sample = response.json()
+    now = now_ms()
+    validate_sample(sample, now, Rules.load(db.get("rules", {})).max_age_s)
     with db.tx():
-        db.set(KEY+"/live/"+str(t//HOUR),record)
-        db.set(KEY+"/accounts",state)
-    print("PERP_FORWARD",t,record["long"],record["short"],"fills",len(record["fills"]),flush=True)
+        if db.pg:
+            db.sql("SELECT pg_advisory_xact_lock(575621914)")
+        if db.get(FEED + "/latest", {}).get("t", 0) >= sample["t"]:
+            return
+        bucket = FEED + "/hour/" + str(sample["sampled"] // HOUR)
+        if db.get(bucket) is None:
+            db.set(bucket, sample)
+        db.set(FEED + "/latest", sample)
+        db.set(FEED + "/status", dict(state="observed", at=now))
+    print("PERP_OBSERVED", enc(dict(t=sample["t"], age_ms=now-sample["t"],
+          mark=sample["mark"], funding_t=sample["funding"][-1]["t"],
+          bar=sample["bar"]["t"], source="binance-usdm")), flush=True)
+
+
+def sample_market(db, t):
+    state = db.get(FEED + "/status", {})
+    if t < state.get("retry_at", 0) or t - state.get("at", -SAMPLE_INTERVAL) < SAMPLE_INTERVAL:
+        return
+    try:
+        observe(db, t)
+    except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+        response = getattr(error, "response", None)
+        code = response.status_code if response is not None else None
+        wait = DAY if code in (403, 451) else 3 * SAMPLE_INTERVAL if code == 429 else SAMPLE_INTERVAL
+        retry = t + wait
+        db.set(FEED + "/status", dict(state="unavailable", at=t, code=code, retry_at=retry))
+        print("PERP_LIVE_UNAVAILABLE", code or type(error).__name__, "retry_at", retry, flush=True)
+
 
 def prospective_month(db,t):
     # Only months that started after registration can enter this forward record.
@@ -167,37 +238,12 @@ def prospective_month(db,t):
     prev=history((month-pd.offsets.MonthBegin(1)).strftime("%Y-%m"))
     new=history(period)
     results=replay(pd.concat([prev,new]),new.index[0],new.index[-1]+HOUR)
-    db.set(key,results)
+    db.set(key, dict(results, protocol="limited-diagnostic-v2"))
     print("PERP_FORWARD_MONTH",period,results,flush=True)
 
-def cycle(db,t):
-    prospective_month(db,t)
-    result=db.get(KEY+"/result")
-    if result is None:
-        # Nine development months, one untouched quarter. Fixed before loading returns.
-        parts=[history(m) for m in MONTHS[:9]]
-        df=pd.concat(parts)
-        val=[]
-        for lo,hi in [(3,6),(6,9)]:
-            val.append(replay(df,parts[lo].index[0],parts[hi-1].index[-1]+HOUR))
-        qualified=[k for k in MODES if all(v[k]["net"]>0 and v[k]["dd"]<.14 and v[k]["closed"]>=12 for v in val)]
-        result=dict(validation=val,qualified=qualified,cash_return=0)
-        if qualified:
-            chosen=max(qualified,key=lambda k:min(v[k]["net"] for v in val))
-            tail=pd.concat([history(m) for m in MONTHS[9:]])
-            final=replay(pd.concat([df,tail]),tail.index[0],tail.index[-1]+HOUR)[chosen]
-            result.update(chosen=chosen,holdout=final)
-        db.set(KEY+"/result",result)
-        print("PERP_RESEARCH",result,flush=True)
-    retry_key = KEY + "/feed_retry_at"
-    if t < db.get(retry_key, 0):
-        return
-    if db.get(KEY+"/live/"+str(t//HOUR)) is None or db.get(KEY+"/accounts") is None:
-        try:
-            observe(db,t)
-        except requests.HTTPError as error:
-            if error.response is None or error.response.status_code != 451:
-                raise
-            # Keep archive research running while the live source is unavailable.
-            db.set(retry_key, t + DAY)
-            print("PERP_LIVE_UNAVAILABLE", 451, "retry_at", t + DAY, flush=True)
+def cycle(db, t):
+    # A late monthly archive must never stop collection of fresh market data.
+    sample_market(db, t)
+    if db.get(KEY + "/result") is not None and db.get(KEY + "/archive_hour") != t // HOUR:
+        db.set(KEY + "/archive_hour", t // HOUR)
+        prospective_month(db, t)

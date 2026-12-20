@@ -102,13 +102,15 @@ def matched(prices, target, *, stress=False):
             for j, label in enumerate(("long", "short"))}
 
 
-def screen(spot, prices, name, event, trials):
-    data = replay(spot, prices, {name: event}, {name: 6}, trials, spot_only=True, audit=True)
-    result = data["rules"][name]
+def screen(spot, prices, name, event, trials, *, contracts_only=False):
+    triggers = {} if contracts_only else {name: event}
+    data = replay(spot, prices, triggers, {name: 6}, trials, spot_only=True, audit=True)
+    result = data["rules"].setdefault(name, {"events": int(event.sum())})
     target = event.rolling(6, min_periods=1).max()
     pair, stress = matched(prices, target), matched(prices, target, stress=True)
     reasons = {}
-    for label in ("spot", "long", "short"):
+    accounts = ("long", "short") if contracts_only else ("spot", "long", "short")
+    for label in accounts:
         failed = reasons[label] = []
         if label == "spot":
             row, adverse = result[label], result["stress"]

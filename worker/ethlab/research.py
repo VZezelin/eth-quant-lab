@@ -10,7 +10,7 @@ from .db import enc,now_ms
 from .execution import Account,simulate
 from .market import history
 from .flow import HORIZONS, SHORT_HORIZONS, DEVELOPMENT
-from .strategy import COMBINATIONS, SLOW_HOURS, Spec, candidates, context, targets, fit_model, rule_key
+from .strategy import COMBINATIONS, SLOW_HOURS, TURNOVER_RULES, Spec, candidates, context, targets, fit_model, rule_key
 
 HOUR=60*MINUTE
 WARM=192
@@ -21,6 +21,7 @@ BASE=[Spec("cash"),Spec("hold"),Spec("ema")]
 FLOW_STUDIES = tuple(Spec(name, hours, 96) for name, hours in HORIZONS.items())
 SHORT_STUDIES = tuple(Spec(name, hours, 120) for name, hours in SHORT_HORIZONS.items())
 SLOW_STUDIES = tuple(Spec(name, hours, 72) for name, hours in SLOW_HOURS.items())
+TURNOVER_STUDIES = tuple(Spec(name, 6, 24) for name in TURNOVER_RULES)
 STUDIES = (
     Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0),
     Spec("connors_pullback", 5, 150), Spec("nr7_break", 24, 96),
@@ -161,9 +162,16 @@ def training_history(db, start, end, rules):
     recent, parents = [], set()
     for row in rows:
         spec = Spec(**json.loads(row["spec"]))
-        profile = json.loads(row["result"]).get("training_profile") or {}
+        metrics = json.loads(row["result"])
+        profile = metrics.get("training_profile") or {}
         current = profile.get("protocol") == SELECTION and profile.get("rules") == rules.json()
-        recent.append((spec, profile["score"] if current else None))
+        rank = None
+        if current:
+            # Idle rules once outranked every active rule losing money in stress.
+            # Penalize missing activity by the fraction of the risk budget it misses.
+            activity = min(1., metrics.get("max_closes_30d", 0) / rules.paper_min_closes)
+            rank = profile["score"] - rules.max_drawdown * (1 - activity)
+        recent.append((spec, rank))
         if current and profile["parent_eligible"]:
             parents.add(spec.id)
     return recent, parents
@@ -280,6 +288,7 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 20), "taker-price-split-v1", 3),
     (date(2026, 12, 21), "range-liquidity-v1", 3),
     (date(2026, 12, 22), "jump-share-v1", 3),
+    (date(2026, 12, 23), "turnover-clock-pairs-v1", 4),
 )
 
 
@@ -380,7 +389,8 @@ def evaluate(db,t,r,*,bulk=False):
             if count == 1 and not studies:
                 flow_slots = 1
             slow = [(s.payload(), "slow_spot_v1", None) for s in SLOW_STUDIES if s.id not in tested]
-            ranked = slow + flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
+            turnover = [(s.payload(), "turnover_clock_v1", None) for s in TURNOVER_STUDIES if s.id not in tested]
+            ranked = slow + turnover + flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
             # Keep the family exploration slot when the screen supplies finalists.
             saved = ranked + saved[-1:] + saved[:-1]
         if batch.startswith("combo1-"):

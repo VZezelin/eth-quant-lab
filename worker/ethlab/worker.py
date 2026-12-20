@@ -246,7 +246,7 @@ def notify_reports(db):
         db.sql("UPDATE reports SET delivery=? WHERE id=?",(status,row["id"]))
 
 def background(db):
-    last_research=0; last_rest=0; last_perp=-1; next_archive=0
+    last_research=0; last_rest=0; next_perp=0; next_archive=0
     while not STOP.is_set():
         t=now_ms();r=rules(db)
         try:
@@ -270,9 +270,9 @@ def background(db):
                         db.set("cpu_reservations",{day:used+actual})
                 with db.tx(): review(db,t,r)
                 notify_reports(db); last_research=t
-            if last_perp != t//HOUR:
-                last_perp = t//HOUR
-                from .perpetual import cycle
+            if t >= next_perp:
+                from .perpetual import cycle, SAMPLE_INTERVAL
+                next_perp = t + SAMPLE_INTERVAL
                 try: cycle(db,now_ms())
                 except Exception as e: record_error(db,"perp_research",e)
             if t >= next_archive:

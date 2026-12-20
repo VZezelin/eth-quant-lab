@@ -4,7 +4,7 @@ from .config import DAY,MINUTE,FRAMES,Rules
 from .db import enc,now_ms
 from .arena import portfolio_metrics
 from .research import SELECTION, SLOW_STUDIES, bulk_available
-from .perpetual import KEY as PERP_KEY
+from .perpetual import FEED as PERP_FEED, SAMPLE_INTERVAL
 
 
 def fill_counts(db, start=0, end=2**62):
@@ -116,13 +116,20 @@ def snapshot(db,t=None):
     for v in vals:
         v["result"]=json.loads(v["result"])
     cfg={**Rules().json(),**db.get("rules",{}),**db.get("filters",{})}
-    retry_at=db.get(PERP_KEY+"/feed_retry_at",0)
+    perp = db.get(PERP_FEED + "/status", {"state": "waiting"})
+    latest = db.get(PERP_FEED + "/latest")
+    retry_at = perp.get("retry_at", 0) if perp.get("code") == 451 else 0
     stream=db.get("stream")
     book=db.get("last_book")
     kill=db.get("kill",False)
     t=now_ms() if t is None else t
+    if latest:
+        perp["last"] = latest
+        if perp["state"] == "observed" and t - latest["t"] > 2 * SAMPLE_INTERVAL:
+            perp["state"] = "stale"
     status=spot_status(db,t,book,stream,kill,cfg["max_age_s"])
     return {"audit":validation_audit(db,t,vals,cfg["trials_per_day"]),
+            "perp_observation":perp,
             "perp_451_retry_at":retry_at if retry_at>t else None,
             "schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),"survey":db.get("survey/v1/view"),
             "shorts":db.get("synthetic_short/v1/view"),"short_survey":db.get("synthetic_short/v1/survey"),

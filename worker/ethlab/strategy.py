@@ -6,10 +6,31 @@ import numpy as np
 import pandas as pd
 from . import flow
 
+TURNOVER_RULES = ("impact_release", "volume_clock")
+
+
+def turnover_event(x, family):
+    """Hourly ETH spot rules registered in turnover-clock-20261220.md."""
+    quote = x.q.where(np.isfinite(x.q) & x.q.gt(0))
+    ready = quote.rolling(25).count().eq(25)
+    if family == "impact_release":
+        returns = x.c.pct_change(fill_method=None)
+        impact = returns.abs() / quote
+        up = impact.where(returns.gt(0)).shift().rolling(24, min_periods=4).mean()
+        down = impact.where(returns.lt(0)).shift().rolling(24, min_periods=4).mean()
+        return (ready & x.c.shift(25).notna() & up.gt(1.5 * down)
+                & returns.shift().lt(0) & returns.gt(0))
+    if family == "volume_clock":
+        share = quote.rolling(6).sum() / quote.rolling(24).sum()
+        return (ready & share.shift().lt(.5) & share.ge(.5)
+                & x.c.gt(x.c.shift(6)) & x.c.lt(x.c.shift(24)))
+    raise ValueError("Unknown turnover rule")
+
+
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
 SLOW_HOURS = {"swing_reclaim": 12, "swing_expansion": 24, "swing_accumulation": 48}
 FIXED_STUDIES = ("shock_follow", "absorption", "connors_pullback", "nr7_break",
-                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS) + tuple(flow.SHORT_HORIZONS) + tuple(SLOW_HOURS)
+                 "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS) + tuple(flow.SHORT_HORIZONS) + tuple(SLOW_HOURS) + TURNOVER_RULES
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
 BASELINES=("cash","hold","ema")
@@ -43,6 +64,8 @@ class Spec:
 def rule_key(spec):
     """Group identical trading rules without changing stored IDs or old trial counts."""
     params = spec.payload()
+    if spec.family in TURNOVER_RULES:
+        return json.dumps(dict(family=spec.family, fast=spec.fast, order=spec.order), sort_keys=True)
     if spec.family in ("ema", "sma", "macd", "donchian", "fibonacci"):
         params.pop("level")
     if spec.family == "ema" and spec.gate == "trend":
@@ -168,6 +191,8 @@ def targets(x,s):
     out=pd.Series(0.,index=x.index)
     if s.family in ("cash","hold"):
         return out+(s.family=="hold")
+    if s.family in TURNOVER_RULES:
+        return turnover_event(x, s.family).rolling(f, min_periods=1).max()
     if s.family in SLOW_HOURS:
         return slow_event(x, s).rolling(f, min_periods=1).max()
     if s.family == "shock_follow":
@@ -261,7 +286,8 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False,*,parent_ids=
     parents = [spec for spec, _ in scored
                if spec.family in families and spec.family not in ("ml", "imbalance")
                and (parent_ids is None or spec.id in parent_ids)][:5]
-    previous = scored[:36]
+    # Learn from the entire bounded training history, including the weak draws.
+    previous = scored[:80]
     def draw(family=None):
         f=int(rng.choice([4,6,8,12,16,24]))
         n=int(rng.choice([32,48,64,96,120]))
@@ -271,7 +297,10 @@ def candidates(seed,previous,train,count,ml_ok=False,book_ok=False,*,parent_ids=
     exploration = draw(explore)
     pool=[draw() for _ in range(max(28,count*8))]
     def vector(s):
-        return [s.fast/24,s.slow/120,s.level/3,*[int(s.family==f) for f in FAMILIES],*[int(s.gate==v) for v in FILTERS]]
+        rule = json.loads(rule_key(s))
+        return [rule.get("fast", 0)/24, rule.get("slow", 0)/120, rule.get("level", 0)/3,
+                *[int(s.family == f) for f in FAMILIES],
+                *[int(rule.get("gate") == gate) for gate in FILTERS]]
     ranks=list(range(len(pool)))
     if previous:
         X=np.asarray([vector(s) for s,_ in previous])

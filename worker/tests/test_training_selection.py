@@ -94,4 +94,47 @@ def test_future_reservations_share_quota_and_survive_repeat():
     assert reserve_external(db, day+3, 3) == 3
     assert reserve_external(db, day+3, 96) == 3
     assert db.get("outside_trials") == 129
+    assert reserve_external(db, day+4, 3) == 0
+    assert reserve_external(db, day+4, 4) == 4
+    assert reserve_external(db, day+4, 96) == 4
+    assert db.get("outside_trials") == 133
+    db.close()
+
+
+def test_turnover_targets_are_causal_and_expire_after_six_hours():
+    from ethlab.research import TURNOVER_STUDIES, causal, perturb
+    from ethlab.strategy import turnover_event
+    for spec in TURNOVER_STUDIES:
+        prices = np.full(40, 100.)
+        quote = np.full(40, 1000.)
+        if spec.family == "impact_release":
+            prices[:26] = 100 * np.cumprod([1] + [1.02, .995]*12 + [1.01])
+            prices[26:] = prices[25]
+        else:
+            prices[2:25] = 90
+            prices[25:] = 94
+            quote[25] = 20000
+        x = pd.DataFrame(dict(t=np.arange(40)*HOUR, c=prices, q=quote))
+        assert turnover_event(x, spec.family).iat[25]
+        out = causal(x, spec)
+        assert out.iat[30] == 1 and out.iat[31] == 0
+        assert out.iloc[:26].equals(causal(x.iloc[:26], spec))
+        assert causal(x.drop(17), spec).loc[25] == 0
+        x.loc[17, "q"] = 0
+        assert not turnover_event(x, spec.family).iat[25]
+        assert len({rule_key(perturb(spec, f, x)) for f in (.85, 1., 1.15)}) == 3
+        assert rule_key(replace(spec, level=2, slow=72)) == rule_key(spec)
+
+
+def test_training_preference_penalizes_idle_rules_without_changing_eligibility():
+    db = Store("sqlite:///:memory:")
+    rules = Rules()
+    for spec, closes in ((Spec("ema"), 0), (Spec("rsi"), 20)):
+        register(db, spec, "test", None, 0)
+        profile = dict(protocol=SELECTION, rules=rules.json(), score=0., parent_eligible=False)
+        record(db, spec, "training", 0, DAY, dict(max_closes_30d=closes, training_profile=profile), 1)
+    scores, parents = training_history(db, 0, DAY, rules)
+    by_family = {spec.family: score for spec, score in scores}
+    assert by_family["rsi"] > by_family["ema"]
+    assert not parents
     db.close()

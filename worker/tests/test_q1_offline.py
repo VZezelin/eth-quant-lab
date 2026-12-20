@@ -170,3 +170,13 @@ def test_price_split_requires_both_markets_and_complete_windows():
         taker_price_split(spot, prices, takers.iloc[1:])
     with pytest.raises(ValueError, match="volumes"):
         taker_price_split(spot, prices, takers.assign(buy_base=25000.))
+
+
+def test_contract_pairs_do_not_repeat_spot_candidate():
+    from q1_execution import screen
+    spot, prices = bars()
+    event = spot.index.to_series() % 12 == 0
+    result = screen(spot, prices, "unit", event, 52388, contracts_only=True)
+    assert set(result["screen"]) == {"long", "short"}
+    assert set(result["benchmarks"]) == {"cash", "hold"}
+    assert "spot" not in result["rules"]["unit"]
