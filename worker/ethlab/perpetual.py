@@ -247,3 +247,11 @@ def cycle(db, t):
     if db.get(KEY + "/result") is not None and db.get(KEY + "/archive_hour") != t // HOUR:
         db.set(KEY + "/archive_hour", t // HOUR)
         prospective_month(db, t)
+    # The worker may start this cycle after a long research batch. Schedule from
+    # the actual observation, including when resuming a partially elapsed wait.
+    state = db.get(FEED + "/status", {})
+    if state.get("state") == "observed":
+        due = state["at"] + SAMPLE_INTERVAL
+        return due if due > t else t + SAMPLE_INTERVAL
+    # Keep checking for monthly archives while the live feed is cooling down.
+    return min(t + SAMPLE_INTERVAL, max(t + 1000, state.get("retry_at", t + SAMPLE_INTERVAL)))

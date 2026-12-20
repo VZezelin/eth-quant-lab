@@ -34,6 +34,22 @@ def test_unavailable_feed_does_not_create_trades_or_stop_archives(monkeypatch):
     db.close()
 
 
+def test_next_sample_follows_actual_response_and_survives_restart(monkeypatch):
+    db = Store("sqlite:///:memory:")
+    calls = []
+    def slow_read(db, t):
+        calls.append(t)
+        db.set(perpetual.FEED + "/status", dict(state="observed", at=t+1850))
+    monkeypatch.setattr(perpetual, "observe", slow_read)
+    start = HOUR
+    due = perpetual.cycle(db, start)
+    assert due == start + 1850 + perpetual.SAMPLE_INTERVAL
+    assert perpetual.cycle(db, start + perpetual.SAMPLE_INTERVAL) == due
+    assert perpetual.cycle(db, due) == due + 1850 + perpetual.SAMPLE_INTERVAL
+    assert calls == [start, due]
+    db.close()
+
+
 def test_sample_is_fresh_idempotent_and_separate_from_shadow_accounts(monkeypatch):
     import json
     db = Store("sqlite:///:memory:")

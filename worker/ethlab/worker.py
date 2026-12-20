@@ -272,9 +272,11 @@ def background(db):
                 notify_reports(db); last_research=t
             if t >= next_perp:
                 from .perpetual import cycle, SAMPLE_INTERVAL
-                next_perp = t + SAMPLE_INTERVAL
-                try: cycle(db,now_ms())
-                except Exception as e: record_error(db,"perp_research",e)
+                try:
+                    next_perp = cycle(db, now_ms())
+                except Exception as e:
+                    next_perp = now_ms() + SAMPLE_INTERVAL
+                    record_error(db,"perp_research",e)
             if t >= next_archive:
                 next_archive = min(t+MINUTE,(t//HOUR+1)*HOUR)
                 archive_tick(db,t,r)
