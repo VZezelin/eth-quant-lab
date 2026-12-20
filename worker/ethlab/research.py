@@ -279,6 +279,7 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 20), "direction-event-v1", 3),
     (date(2026, 12, 20), "taker-price-split-v1", 3),
     (date(2026, 12, 21), "range-liquidity-v1", 3),
+    (date(2026, 12, 22), "jump-share-v1", 3),
 )
 
 
