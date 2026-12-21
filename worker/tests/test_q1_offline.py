@@ -180,3 +180,15 @@ def test_contract_pairs_do_not_repeat_spot_candidate():
     assert set(result["screen"]) == {"long", "short"}
     assert set(result["benchmarks"]) == {"cash", "hold"}
     assert "spot" not in result["rules"]["unit"]
+
+
+def test_nvi_closes_and_warmup():
+    from negative_volume_index_v1 import signal
+    s, _ = bars(300)
+    s.loc[255:, "c"] = 102.
+    assert not signal(s).any()
+    s.loc[255, "v"] = 19000.
+    assert signal(s)[lambda flags: flags].index.tolist() == [255]
+    assert signal(s.iloc[:256]).iat[-1]
+    with pytest.raises(ValueError):
+        signal(s.drop(index=100))
