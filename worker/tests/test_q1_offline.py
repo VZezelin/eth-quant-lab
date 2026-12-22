@@ -192,3 +192,15 @@ def test_nvi_closes_and_warmup():
     assert signal(s.iloc[:256]).iat[-1]
     with pytest.raises(ValueError):
         signal(s.drop(index=100))
+
+
+def test_gravity_and_reversal_gap_on_completed_bars():
+    from turning_points_20261222 import gravity_turn, reversal_gap
+    s, f = bars(15)
+    s.loc[12, ["h", "l"]] = 102.
+    assert gravity_turn(s, f).loc[lambda flag: flag].index.tolist() == [12]
+    s["c"] = [100, 101, 100, 101, 100, 101, 100, 101, 102] + [102]*6
+    f["close"] = np.arange(15) + 100.
+    assert reversal_gap(s, f).loc[lambda flag: flag].index.tolist() == [8]
+    s.loc[4, "c"] = 101.
+    assert not reversal_gap(s, f).iat[8]

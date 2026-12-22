@@ -290,6 +290,8 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 22), "jump-share-v1", 3),
     (date(2026, 12, 23), "turnover-clock-pairs-v1", 4),
     (date(2026, 12, 24), "negative-volume-index-v1", 3),
+    (date(2026, 12, 25), "gravity-turn-v1", 3),
+    (date(2026, 12, 26), "reversal-gap-v1", 3),
 )
 
 
