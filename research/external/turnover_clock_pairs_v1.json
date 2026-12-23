@@ -1,0 +1,251 @@
+{
+  "study": "turnover-clock-pairs-v1",
+  "trials": 52584,
+  "archives": {
+    "spot-2024-01": "1fdb3a8fa6b77ef30ef17ed4b71b184172ef1f812d83bd0f50bbd08e71a92057",
+    "klines-2024-01": "2f3d1a6d9292f13b1d6cf86716cbda5b3f6119a310daed1dde5ee3d0d71e2fab",
+    "markPriceKlines-2024-01": "69cbd7f53ebf1ce8f7a10181830a931e08e843d7ce0060e9f173f932f3b7510a",
+    "fundingRate-2024-01": "5a71469b0b363886df904e784dddefc484dd943334b1fb7454713ce4ed715a4b",
+    "spot-2024-02": "f080ff288b2f7e85e78c5370a8a3258b93f85531ff96b4131c1b7889649a8ba4",
+    "klines-2024-02": "bde9a1b0824b212ef6cea97065543fda0fc57c33479709d34e5db995fc79af01",
+    "markPriceKlines-2024-02": "365bf9687593496872696454674a4a73183112bddcd1c894b000f6a66943a9db",
+    "fundingRate-2024-02": "915fad950c48935f3875d88992b8d78290bc8a6fada44408e3ed14aef9a56670",
+    "spot-2024-03": "4eb16ab0c5db15e5e0d77827f5c19c215c7ce601a5501d9563b75bda7602f46e",
+    "klines-2024-03": "24af0ecf9db1953e8c83e94823f4aae368ff70ba54106ef121c204cb046f9e41",
+    "markPriceKlines-2024-03": "2e04fe5bc9bfba00ae5d5bf74cccd2cc74c86a64923600715f309a1f20ff316c",
+    "fundingRate-2024-03": "e9c1d0f3e7e3b493277c7f826afb223482d56bdc7611144d398ac10e47307907"
+  },
+  "results": {
+    "impact_release": {
+      "status": "development",
+      "trials": 52584,
+      "screen": {
+        "long": "reject",
+        "short": "reject"
+      },
+      "failures": {
+        "long": [
+          "net",
+          "stress",
+          "statistics"
+        ],
+        "short": [
+          "stress",
+          "statistics"
+        ]
+      },
+      "benchmarks": {
+        "cash": {
+          "net_return": 0.0,
+          "drawdown": 0.0,
+          "closes": 0,
+          "fees": 0,
+          "execution_cost_usdt": 0.0,
+          "gross_same_fills": 0.0,
+          "max_closes_30d": 0,
+          "open_at_end": false
+        },
+        "hold": {
+          "net_return": 0.5800537302779998,
+          "drawdown": 0.23546655307149333,
+          "closes": 0,
+          "fees": 9.989982220000002,
+          "execution_cost_usdt": 14.497862220001815,
+          "gross_same_fills": 0.5815035165,
+          "max_closes_30d": 0,
+          "open_at_end": true
+        }
+      },
+      "rules": {
+        "impact_release": {
+          "events": 47,
+          "long": {
+            "net_pct": -1.5730840288293302,
+            "dd_pct": 1.8635553227607127,
+            "closed": 19,
+            "truncated": false,
+            "funding_usdt": -7.151921312943258,
+            "fees": 37.582031570000005,
+            "half_spread_usdt": 5.637296503499999,
+            "slippage_usdt": 18.790988345,
+            "rounding_usdt": 0.06425515149826654,
+            "execution_cost_usdt": 62.07457156999827,
+            "gross_usdt": -88.08190999999987,
+            "max_closes_30d": 11,
+            "max_closes_90d": 19,
+            "stress": {
+              "net_pct": -1.9997082408943934,
+              "dd_pct": 2.126922923264074,
+              "closed": 19,
+              "truncated": false,
+              "funding_usdt": -7.1264701144299565,
+              "fees": 56.20302397499999,
+              "half_spread_usdt": 11.240570621999998,
+              "slippage_usdt": 37.468568739999995,
+              "rounding_usdt": 0.0645106379992176,
+              "execution_cost_usdt": 104.9766739749992,
+              "gross_usdt": -87.86767999999987,
+              "max_closes_30d": 11,
+              "max_closes_90d": 19
+            },
+            "adjusted_p_upper": 1.0,
+            "lower_return": -0.02704080602213254,
+            "drawdown95": 0.02720875057466287,
+            "p_status": "rejection_certain"
+          },
+          "short": {
+            "net_pct": 0.3315936950294418,
+            "dd_pct": 0.9892664124015904,
+            "closed": 19,
+            "truncated": false,
+            "funding_usdt": 7.151921312943258,
+            "fees": 37.58192181,
+            "half_spread_usdt": 5.637296503499999,
+            "slippage_usdt": 18.790988345,
+            "rounding_usdt": 0.06425515149789546,
+            "execution_cost_usdt": 62.074461809997885,
+            "gross_usdt": 88.08190999999987,
+            "max_closes_30d": 11,
+            "max_closes_90d": 19,
+            "stress": {
+              "net_pct": -0.09982182130566786,
+              "dd_pct": 1.145668468102523,
+              "closed": 19,
+              "truncated": false,
+              "funding_usdt": 7.1264701144299565,
+              "fees": 56.202682245,
+              "half_spread_usdt": 11.240570621999998,
+              "slippage_usdt": 37.468568739999995,
+              "rounding_usdt": 0.06451063799943405,
+              "execution_cost_usdt": 104.97633224499943,
+              "gross_usdt": 87.86767999999987,
+              "max_closes_30d": 11,
+              "max_closes_90d": 19
+            },
+            "adjusted_p_upper": 1.0,
+            "lower_return": -0.00585890288727322,
+            "drawdown95": 0.008456019452114393,
+            "p_status": "rejection_certain"
+          }
+        }
+      }
+    },
+    "volume_clock": {
+      "status": "development",
+      "trials": 52584,
+      "screen": {
+        "long": "reject",
+        "short": "reject"
+      },
+      "failures": {
+        "long": [
+          "activity_90d",
+          "net",
+          "stress",
+          "statistics"
+        ],
+        "short": [
+          "activity_90d",
+          "net",
+          "stress",
+          "statistics"
+        ]
+      },
+      "benchmarks": {
+        "cash": {
+          "net_return": 0.0,
+          "drawdown": 0.0,
+          "closes": 0,
+          "fees": 0,
+          "execution_cost_usdt": 0.0,
+          "gross_same_fills": 0.0,
+          "max_closes_30d": 0,
+          "open_at_end": false
+        },
+        "hold": {
+          "net_return": 0.5800537302779998,
+          "drawdown": 0.23546655307149333,
+          "closes": 0,
+          "fees": 9.989982220000002,
+          "execution_cost_usdt": 14.497862220001815,
+          "gross_same_fills": 0.5815035165,
+          "max_closes_30d": 0,
+          "open_at_end": true
+        }
+      },
+      "rules": {
+        "volume_clock": {
+          "events": 0,
+          "long": {
+            "net_pct": 0.0,
+            "dd_pct": 0.0,
+            "closed": 0,
+            "truncated": false,
+            "funding_usdt": 0.0,
+            "fees": 0.0,
+            "half_spread_usdt": 0.0,
+            "slippage_usdt": 0.0,
+            "rounding_usdt": 0.0,
+            "execution_cost_usdt": 0.0,
+            "gross_usdt": 0.0,
+            "max_closes_30d": 0,
+            "max_closes_90d": 0,
+            "stress": {
+              "net_pct": 0.0,
+              "dd_pct": 0.0,
+              "closed": 0,
+              "truncated": false,
+              "funding_usdt": 0.0,
+              "fees": 0.0,
+              "half_spread_usdt": 0.0,
+              "slippage_usdt": 0.0,
+              "rounding_usdt": 0.0,
+              "execution_cost_usdt": 0.0,
+              "gross_usdt": 0.0,
+              "max_closes_30d": 0,
+              "max_closes_90d": 0
+            },
+            "adjusted_p_upper": 1.0,
+            "lower_return": 0.0,
+            "drawdown95": 0.0,
+            "p_status": "rejection_certain"
+          },
+          "short": {
+            "net_pct": 0.0,
+            "dd_pct": 0.0,
+            "closed": 0,
+            "truncated": false,
+            "funding_usdt": 0.0,
+            "fees": 0.0,
+            "half_spread_usdt": 0.0,
+            "slippage_usdt": 0.0,
+            "rounding_usdt": 0.0,
+            "execution_cost_usdt": 0.0,
+            "gross_usdt": 0.0,
+            "max_closes_30d": 0,
+            "max_closes_90d": 0,
+            "stress": {
+              "net_pct": 0.0,
+              "dd_pct": 0.0,
+              "closed": 0,
+              "truncated": false,
+              "funding_usdt": 0.0,
+              "fees": 0.0,
+              "half_spread_usdt": 0.0,
+              "slippage_usdt": 0.0,
+              "rounding_usdt": 0.0,
+              "execution_cost_usdt": 0.0,
+              "gross_usdt": 0.0,
+              "max_closes_30d": 0,
+              "max_closes_90d": 0
+            },
+            "adjusted_p_upper": 1.0,
+            "lower_return": 0.0,
+            "drawdown95": 0.0,
+            "p_status": "rejection_certain"
+          }
+        }
+      }
+    }
+  }
+}
