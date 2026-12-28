@@ -22,6 +22,7 @@ FLOW_STUDIES = tuple(Spec(name, hours, 96) for name, hours in HORIZONS.items())
 SHORT_STUDIES = tuple(Spec(name, hours, 120) for name, hours in SHORT_HORIZONS.items())
 SLOW_STUDIES = tuple(Spec(name, hours, 72) for name, hours in SLOW_HOURS.items())
 TURNOVER_STUDIES = tuple(Spec(name, 6, 24) for name in TURNOVER_RULES)
+REGIME_RETURN = Spec("regime_return", 6, 120, .50)
 STUDIES = (
     Spec("shock_follow", 24, 120, 1.5), Spec("absorption", 12, 96, 2.0),
     Spec("connors_pullback", 5, 150), Spec("nr7_break", 24, 96),
@@ -292,6 +293,7 @@ EXTERNAL_QUEUE = (
     (date(2026, 12, 24), "negative-volume-index-v1", 3),
     (date(2026, 12, 25), "gravity-turn-v1", 3),
     (date(2026, 12, 26), "reversal-gap-v1", 3),
+    (date(2026, 12, 28), "usdm-impulse-v1", 2),
 )
 
 
@@ -393,7 +395,8 @@ def evaluate(db,t,r,*,bulk=False):
                 flow_slots = 1
             slow = [(s.payload(), "slow_spot_v1", None) for s in SLOW_STUDIES if s.id not in tested]
             turnover = [(s.payload(), "turnover_clock_v1", None) for s in TURNOVER_STUDIES if s.id not in tested]
-            ranked = slow + turnover + flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
+            regime = [] if REGIME_RETURN.id in tested else [(REGIME_RETURN.payload(), "regime_return_v1", None)]
+            ranked = slow + turnover + regime + flow[:flow_slots] + studies + [(s.payload(), "train_screen", None) for s in best]
             # Keep the family exploration slot when the screen supplies finalists.
             saved = ranked + saved[-1:] + saved[:-1]
         if batch.startswith("combo1-"):

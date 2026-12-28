@@ -1,0 +1,7 @@
+# Hourly spot return by market conditions · 28 December 2026 UTC
+
+One new fixed spot candidate in the regular validation queue. The worker charges the actual trial against the daily budget. No external replays or new screening grid. Previous failures motivate an explicit friction hurdle but supply no model labels. Do not choose a different threshold or horizon after the results.
+
+At completed ETHUSDT spot hour i, classify the market by two binary features. Is close above its level six hours earlier? Is base volume above the previous 24 hours' median? Use the four possible combinations, including ties on the lower side. For a past observation j with the same features, its delayed h-hour outcome is open(j+2+h) / open(j+2) − 1. Assign that return to its maturity hour j+2+h. At i, use only observations with maturities from i−119 to i inclusive. Require 120 fully available maturity hours, 24 or more matching observations and an arithmetic mean above 0.50%. This fixed hurdle slightly exceeds the default stressed round-trip estimate of 48 bps before rounding. All overlapping observations are descriptive. They are not independent trials.
+
+Set the spot target for six hours (h = 6), extending on a new event. The existing execution simulator applies latency, sizing, trading costs and risk. Reset the entire feature window on a data gap. Use h = 5 and 7 only in the existing neighbor and walk-forward protocol. No relaxation of activity, multiplicity, risk, holdout or paper requirements. This is a rolling rule with no fitting to validation or control performance.

@@ -144,6 +144,19 @@ def replay(df, start, end):
 FEED = "ethusdt-usdm-sample-v1"
 COLLECTOR = "https://eth-quant-lab.vercel.app/api/perp-observation"
 SAMPLE_INTERVAL = 5 * MINUTE
+COLLECTOR_TIMEOUT = (5, 25)
+
+
+def safe_sample_time(t):
+    # A response requested at hh:59:59 may reach us after the hour rolls.
+    # Allow a full collector timeout before the boundary and wait for the
+    # new contract book, mark and closed kline to catch up afterwards.
+    boundary = (t + sum(COLLECTOR_TIMEOUT) * 1000) // HOUR * HOUR
+    return max(t, boundary + 15_000)
+
+
+class InvalidSample(ValueError):
+    """Only fixed, non-sensitive validation messages may be published."""
 
 
 def validate_sample(sample, now, max_age_s):
@@ -151,59 +164,68 @@ def validate_sample(sample, now, max_age_s):
         return type(value) in (int, float) and math.isfinite(value) and value > 0
 
     if sample["symbol"] != "ETHUSDT":
-        raise ValueError("Unexpected futures contract")
+        raise InvalidSample("Unexpected futures contract")
     for key in ("sampled", "t", "markTime"):
         stamp = sample[key]
         if type(stamp) is not int or not -1000 <= now - stamp <= max_age_s * 1000:
-            raise ValueError("Stale perpetual observation")
+            raise InvalidSample("Stale perpetual observation")
     if not all(positive(sample[key]) for key in ("bid", "ask", "bidQty", "askQty", "mark", "index")):
-        raise ValueError("Invalid perpetual quote")
+        raise InvalidSample("Invalid perpetual quote")
     if sample["bid"] >= sample["ask"]:
-        raise ValueError("Crossed futures book")
+        raise InvalidSample("Crossed futures book")
     bar = sample["bar"]
-    if (bar["t"] != now // HOUR * HOUR - HOUR
+    if (type(bar["t"]) is not int or bar["t"] != now // HOUR * HOUR - HOUR
+            or min(sample["t"], sample["markTime"], sample["sampled"]) < bar["t"] + HOUR
             or not all(positive(bar[k]) for k in ("open", "high", "low", "close", "volume"))
             or not bar["low"] <= min(bar["open"], bar["close"])
             or not max(bar["open"], bar["close"]) <= bar["high"]):
-        raise ValueError("Invalid closed futures bar")
+        raise InvalidSample("Invalid closed futures bar")
     rates = sample["funding"]
-    if not rates or len(rates) > 4:
-        raise ValueError("Missing funding history")
+    if not isinstance(rates, list) or not 1 <= len(rates) <= 4:
+        raise InvalidSample("Missing funding history")
     previous = None
     for item in rates:
         stamp = item["t"]
         if (type(stamp) is not int or stamp > now or not positive(item["mark"])
                 or type(item["rate"]) not in (int, float) or not math.isfinite(item["rate"])
                 or (previous is not None and not 0 < stamp - previous <= 9 * HOUR)):
-            raise ValueError("Invalid funding history")
+            raise InvalidSample("Invalid funding history")
         previous = stamp
     if now - previous > 9 * HOUR:
-        raise ValueError("Stale funding")
+        raise InvalidSample("Stale funding")
 
 
 def observe(db, t):
     token = os.environ["LAB_SNAPSHOT_TOKEN"]
     response = requests.post(COLLECTOR, headers={"Authorization": "Bearer " + token},
-                             timeout=(5, 25), allow_redirects=False)
+                             timeout=COLLECTOR_TIMEOUT, allow_redirects=False)
     response.raise_for_status()
     if response.status_code != 200 or len(response.content) > 8192:
         raise ValueError("Invalid sample response")
     sample = response.json()
     now = now_ms()
-    validate_sample(sample, now, Rules.load(db.get("rules", {})).max_age_s)
+    rules = Rules.load(db.get("rules", {}))
+    validate_sample(sample, now, rules.max_age_s)
     with db.tx():
         if db.pg:
             db.sql("SELECT pg_advisory_xact_lock(575621914)")
         if db.get(FEED + "/latest", {}).get("t", 0) >= sample["t"]:
             return
-        bucket = FEED + "/hour/" + str(sample["sampled"] // HOUR)
+        bucket = FEED + "/hour/" + str(sample["bar"]["t"] // HOUR + 1)
         if db.get(bucket) is None:
             db.set(bucket, sample)
         db.set(FEED + "/latest", sample)
         db.set(FEED + "/status", dict(state="observed", at=now))
     print("PERP_OBSERVED", enc(dict(t=sample["t"], age_ms=now-sample["t"],
+          mark_age_ms=now-sample["markTime"], received=now,
           mark=sample["mark"], funding_t=sample["funding"][-1]["t"],
           bar=sample["bar"]["t"], source="binance-usdm")), flush=True)
+    # The quote remains usable for monitoring even if a diagnostic fails.
+    from . import usdm_forward
+    try:
+        usdm_forward.process(db, sample, now, rules)
+    except Exception as error:
+        print("PERP_DIAGNOSTIC_ERROR", type(error).__name__, flush=True)
 
 
 def sample_market(db, t):
@@ -217,8 +239,9 @@ def sample_market(db, t):
         code = response.status_code if response is not None else None
         wait = DAY if code in (403, 451) else 3 * SAMPLE_INTERVAL if code == 429 else SAMPLE_INTERVAL
         retry = t + wait
-        db.set(FEED + "/status", dict(state="unavailable", at=t, code=code, retry_at=retry))
-        print("PERP_LIVE_UNAVAILABLE", code or type(error).__name__, "retry_at", retry, flush=True)
+        reason = str(error) if isinstance(error, InvalidSample) else type(error).__name__
+        db.set(FEED + "/status", dict(state="unavailable", at=t, code=code, retry_at=retry, reason=reason))
+        print("PERP_LIVE_UNAVAILABLE", code or reason, "retry_at", retry, flush=True)
 
 
 def prospective_month(db,t):

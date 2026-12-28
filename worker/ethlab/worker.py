@@ -271,9 +271,12 @@ def background(db):
                 with db.tx(): review(db,t,r)
                 notify_reports(db); last_research=t
             if t >= next_perp:
-                from .perpetual import cycle, SAMPLE_INTERVAL
+                from .perpetual import cycle, safe_sample_time, SAMPLE_INTERVAL
                 try:
-                    next_perp = cycle(db, now_ms())
+                    at = now_ms()
+                    next_perp = safe_sample_time(at)
+                    if next_perp == at:
+                        next_perp = cycle(db, at)
                 except Exception as e:
                     next_perp = now_ms() + SAMPLE_INTERVAL
                     record_error(db,"perp_research",e)
@@ -369,6 +372,7 @@ def checkpoint_summary(snap):
     c=snap["counts"]
     return dict(asof=snap["asof"],heartbeat=snap["heartbeat"]["t"],
                 book=(snap.get("book") or {}).get("t"),spot=snap["spot_status"],
+                usdm_feed=snap["perp_observation"]["state"],usdm_pair=snap["usdm_pair"]["status"],
                 tested_today=snap["audit"]["tested"],passed_today=snap["audit"]["passed"],
                 active=c["active"],working_fills=c["working_fills"],
                 reference_fills=c["reference_fills"],diagnostic_fills=c["diagnostic_fills"],
@@ -413,6 +417,7 @@ def main():
                 if time.monotonic()>=deadline: raise SystemExit("Leadership handover timed out")
                 time.sleep(1)
         setup(db,now_ms());db.set("filters_ready",False);db.set("market_ready",False)
+        print("EXTERNAL_LEDGER", enc(db.get("external_reservations", {})), flush=True)
         start_diagnostics(db,now_ms())
         db.set("leader_since",now_ms())
         db.event("startup","Worker acquired leadership")

@@ -5,6 +5,7 @@ from .db import enc,now_ms
 from .arena import portfolio_metrics
 from .research import SELECTION, SLOW_STUDIES, bulk_available
 from .perpetual import FEED as PERP_FEED, SAMPLE_INTERVAL
+from .usdm_forward import KEY as PAIR_KEY, STUDY as PAIR_STUDY
 
 
 def fill_counts(db, start=0, end=2**62):
@@ -103,6 +104,21 @@ def spot_status(db,t,book,stream,kill,max_age_s):
     return "ready" if db.get("market_ready",False) else "waiting_for_market"
 
 
+def contract_view(db, feed, paused):
+    state = db.get(PAIR_KEY)
+    if not state:
+        reserved = PAIR_STUDY in db.get("external_reservations", {})
+        return {"status": "awaiting first sample" if reserved else "awaiting reservation"}
+    if state["status"] == "funding incomplete":
+        state.pop("accounts")
+    elif feed.get("state") != "observed" or state["last_t"] != feed.get("last", {}).get("t"):
+        state["status"] = "awaiting verified sample"
+        state.pop("accounts")
+    elif paused:
+        state["status"] = "paused"
+    return state
+
+
 def snapshot(db,t=None):
     loaded=db.rows("SELECT kind,count(*) AS files,sum(n) AS rows,sum(size) AS bytes,sum(length(data)) AS resident_bytes,sum(gaps) AS gaps,min(period) AS first,max(period) AS last FROM archives GROUP BY kind")
     ex=db.rows("SELECT id,version,stage,ts,from_t,to_t,result FROM experiments ORDER BY ts DESC,id LIMIT 100")
@@ -130,6 +146,7 @@ def snapshot(db,t=None):
     status=spot_status(db,t,book,stream,kill,cfg["max_age_s"])
     return {"audit":validation_audit(db,t,vals,cfg["trials_per_day"]),
             "perp_observation":perp,
+            "usdm_pair":contract_view(db,perp,kill),
             "perp_451_retry_at":retry_at if retry_at>t else None,
             "schema":1,"asof":t,"symbol":"ETH/USDT","mode":"paper","heartbeat":db.get("heartbeat"),"forward":db.get("forward/v1/view"),"survey":db.get("survey/v1/view"),
             "shorts":db.get("synthetic_short/v1/view"),"short_survey":db.get("synthetic_short/v1/survey"),

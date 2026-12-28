@@ -27,9 +27,36 @@ function FuturesHealth({sample}){
    closed_hour_start:stamp(book?.bar?.t),
    last_settlement:stamp(settlement?.t),
    funding:settlement?(100*settlement.rate).toFixed(5)+"%":null,
-   http_status:sample?.code, retry:stamp(sample?.retry_at)
+   http_status:sample?.code, reason:sample?.reason, retry:stamp(sample?.retry_at)
   }}/>
  </Box>
+}
+function ContractPair({data:x,sample}){
+ const percent=n=>n==null?"—":(100*n).toFixed(4)+"%";
+ const rows=Object.entries(x?.accounts||{}).map(([side,a])=>[
+   side==="long"?"Long":"Short", F(a.equity), percent(a.net), percent(a.stress),
+   percent(a.dd), F(a.fees), a.funding.toFixed(4), F(a.entry)
+ ]);
+ const fills=[...(x?.recent||[])].reverse().map(f=>[stamp(f.t),f.action,f.qty.toFixed(3),
+   F(f.long.price),F(f.short.price),F(f.bid),F(f.ask)]);
+ return <>
+  <Box title="ETHUSDT USD-M · paired paper study" extra={x?.status||"Waiting for worker"}>
+   <p className="notice">Each virtual account starts at 10,000 USDT. A rise of at least 0.56% in an hour with above-median volume triggers a paired test. Both sides use equal ETH quantities at a later quote. Gaps can extend the six-hour hold.</p>
+   <div className="tiles">
+    <Tile title="Completed pairs" value={F(x?.closes)} detail={F(x?.signals)+(x?.signals===1?" signal":" signals")}/>
+    <Tile title="ETH per side" value={x?.qty?.toFixed(3)??"—"} detail={x?.exit_at?"Exit due "+stamp(x.exit_at):"No scheduled exit"}/>
+    <Tile title="Closed hours" value={F(x?.hours)+" / 25"} detail="Signal history"/>
+    <Tile title="Interruptions" value={F(x?.gaps)} detail={"Last valuation "+stamp(x?.last_t)}/>
+   </div>
+   {x?.halt&&<p className="notice negative">{x.halt}</p>}
+   <Grid heads={["Side","Equity · USDT","Net","Stress","Max DD","Fees · USDT","Funding · USDT","Entry"]} rows={rows} empty={x?.status||"Waiting for first verified valuation"}/>
+   <p className="notice">Net includes signed funding and estimated exit costs. Stress doubles spread and slippage and increases fees by 50%. Observations are sampled about every five minutes. This diagnostic cannot qualify a strategy.</p>
+  </Box>
+  <Box title="Paired contract fills" extra="Simulated">
+   <Grid heads={["UTC","Action","ETH","Long fill","Short fill","Bid","Ask"]} rows={fills} empty="No paired fills recorded."/>
+  </Box>
+  <FuturesHealth sample={sample}/>
+ </>;
 }
 function ShortPanel({data:x}){
  if(!x)return <Box title="Synthetic short"><div className="empty">Waiting for the first short observation.</div></Box>;
@@ -62,14 +89,16 @@ function SlowSpot({d}){
    <Grid heads={["Rule","Target hold","State","Closed","Fees · USDT","Net P&L · USDT","Net","Max DD","Validation"]} rows={rows}/>
  </Box>;
 }
-function Sandbox({d}){
- const [short,setShort]=useState(false);
+function Sandbox({d,tab,setTab}){
+ const short=tab==="short";
  return <>
-  <SlowSpot d={d}/>
-  <div className="filters"><button type="button" aria-pressed={!short} className={short?"link":"action"} onClick={()=>setShort(false)}>Long · {d.forward?.active?.length??"—"}</button>
-   <button type="button" aria-pressed={short} className={short?"action":"link"} onClick={()=>setShort(true)}>Synthetic short · {d.shorts?.active?.length??"—"}</button></div>
+  <div className="filters">{[["long","Spot long"],["short","Synthetic short"],["pair","USD-M futures"]].map(([id,label])=>
+   <button key={id} type="button" aria-pressed={tab===id} className={tab===id?"action":"link"} onClick={()=>setTab(id)}>{label}</button>)}</div>
+  {tab==="pair"?<ContractPair data={d.usdm_pair} sample={d.perp_observation}/>:<>
+  {!short&&<SlowSpot d={d}/>}
   {short?<ShortPanel data={d.shorts}/>:<Forward data={d.forward}/>}
   <Survey key={short?"short":"long"} short={short} data={short?d.short_survey:d.survey}/>
+  </>}
  </>;
 }
 function Survey({data:x,short}){
@@ -137,7 +166,7 @@ function ValidationAudit({audit}){
  return <Box title="Validation checks" extra={stamp(audit.day).slice(0,10)+" UTC"}>
    <div className="tiles">
     <Tile title="Completed" value={F(audit.tested)} detail={F(audit.passed)+" passed validation"}/>
-    <Tile title="Reserved" value={F(audit.reserved)} detail="Separate offline studies"/>
+    <Tile title="Reserved" value={F(audit.reserved)} detail="Separate research studies"/>
     <Tile title="Remaining" value={F(audit.remaining)} detail={F(audit.limit)+" total slots per day"}/>
    </div>
    <p>Checks available for {F(audit.compared)} of {F(audit.tested)} versions. A version can fail several checks.</p>
@@ -149,8 +178,29 @@ export default function Console({initial}){
  const [clock,setClock]=useState(Date.now()),[busy,setBusy]=useState(false);
  async function refresh(){try{const r=await fetch("/api/state",{cache:"no-store"});if(r.status===401){location.reload();return}if(r.ok)setD(await r.json())}catch{}}
  useEffect(()=>{const i=setInterval(refresh,30000),j=setInterval(()=>setClock(Date.now()),5000);return()=>{clearInterval(i);clearInterval(j)}},[]);
- useEffect(()=>{function route(){if(window.location.hash==="#forward")setView("Forward Sandbox")}route();window.addEventListener("hashchange",route);return()=>window.removeEventListener("hashchange",route)},[]);
- function go(name){if(name==="Forward Sandbox"||window.location.hash==="#forward")window.history.replaceState(null,"",window.location.pathname+window.location.search+(name==="Forward Sandbox"?"#forward":""));setView(name);select(null);setOpen(false);search("");setRole("all");setLedgerGroup("All");message("")}
+ const [sandbox,setSandbox]=useState("long");
+ useEffect(()=>{
+   function route(){
+     const hash=window.location.hash;
+     if(hash==="#forward"||hash==="#usdm"){
+       setSandbox(hash==="#usdm"?"pair":"long");
+       setView("Forward Sandbox");
+     }
+   }
+   route();
+   window.addEventListener("hashchange",route);
+   return()=>window.removeEventListener("hashchange",route);
+ },[]);
+ function setTab(id){
+   setSandbox(id);
+   window.history.replaceState(null,"",window.location.pathname+window.location.search+(id==="pair"?"#usdm":"#forward"));
+ }
+ function go(name){
+   if(name==="Forward Sandbox")setTab("long");
+   else if(["#forward","#usdm"].includes(window.location.hash))
+     window.history.replaceState(null,"",window.location.pathname+window.location.search);
+   setView(name);select(null);setOpen(false);search("");setRole("all");setLedgerGroup("All");message("");
+ }
  async function control(body){setBusy(true);try{const r=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});message(r.ok?"Saved. The worker will apply this control before its next market observation.":"Could not save. Check the value or retry after the current research run.");if(r.ok)await refresh()}finally{setBusy(false)}}
  const {live,market,status,warnings}=observationStatus(d,clock);
  const a=d.accounts||[],ex=d.experiments||[],book=d.book||{},cs=d.counts||{},ev=d.events||[];
@@ -169,10 +219,10 @@ export default function Console({initial}){
  const dateEnd=stamp(d.asof);const canControl=(live||d.source==="scheduled")&&!busy;
  return <div className="frame"><aside className={open?"shown":""}><div className="brand"><b className="glyph">Ξ</b><span>ETH Quant Lab</span></div><nav>{groups.map(([group,...items],idx)=><div key={group}><small>{group}</small>{items.map((item,j)=><button className={view===item?"current":""} key={item} onClick={()=>go(item)}><b>{icons[groups.slice(0,idx).reduce((n,g)=>n+g.length-1,0)+j]}</b>{item}</button>)}</div>)}</nav><div className="sidebottom"><i className={live?"on":""}/>{status}</div></aside>
  <main className="workspace"><header className="top"><button className="menubtn" onClick={()=>setOpen(!open)}>☰</button><span>Workspace <em>/</em> <b>{view}</b></span><span className="tag">Paper only</span><form action="/api/session" method="post"><input type="hidden" name="action" value="logout"/><button className="logout">Sign out</button></form></header>
- <article><div className="pagehead"><div><span className="eyebrow">BINANCE SPOT <em>/</em> ETH–USDT</span><h1>{view}</h1></div><time>{dateEnd}</time></div>
+ <article><div className="pagehead"><div><span className="eyebrow">BINANCE {view==="Forward Sandbox"&&sandbox==="pair"?"USD-M":"SPOT"} <em>/</em> ETH–USDT</span><h1>{view}</h1></div><time>{dateEnd}</time></div>
  {warnings.map(w=><div key={w} role="alert" className="notice negative">{w}</div>)}
  {!live&&<div className="notice"><i/>{d.asof?"Saved cloud observations from "+stamp(d.asof)+".":"Waiting for the first worker snapshot."}</div>}
- {view==="Forward Sandbox"&&<Sandbox d={d}/>}
+ {view==="Forward Sandbox"&&<Sandbox d={d} tab={sandbox} setTab={setTab}/>}
  {view==="Overview"&&<><div className="tiles"><Tile title="Hypotheses tested" value={F(cs.tested)} detail="Completed validation"/><Tile title="Active strategies" value={F(cs.active)} detail={F(cs.references)+" reference portfolios"}/><Tile title="Rejected" value={F(cs.rejected)} detail="Validation gate"/><Tile title="Strategy fills" value={F(cs.working_fills)} detail={F(cs.reference_fills)+" reference · "+F(cs.diagnostic_fills)+" diagnostic"}/></div>
  <div className="panels"><Box title="ETH/USDT" extra={market?"Live market":"Recorded market"} wide><Chart series={marketSeries}/></Box><Box title="Research status"><dl><div><dt>Worker</dt><dd>{status}</dd></div><div><dt>Champion</dt><dd>{a.find(x=>x.role==="champion")?.id||"Unassigned"}</dd></div><div><dt>Last heartbeat</dt><dd>{time(d.heartbeat?.t)} UTC</dd></div><div><dt>Spend this month</dt><dd>{d.budget?.actual?("$"+F(d.budget.actual.usd)):"Unavailable"}</dd></div><div><dt>Monthly budget</dt><dd>$30</dd></div></dl></Box></div>{d.forward&&<div className="notice"><button className="link" onClick={()=>go("Forward Sandbox")}>Forward Sandbox · {d.forward.active.length} long · {d.shorts?.active?.length??"—"} synthetic short</button> · Separate from qualified strategies · {stamp(d.forward.book)}</div>}<Box title="Paper portfolios" extra="Strategies and references · 10,000 USDT each">{portfolio(accounts.filter(x=>["Strategy","Reference"].includes(group(x.id))))}</Box>
  <Box title="Execution diagnostics" extra="Excluded from strategy results">{portfolio(accounts.filter(x=>group(x.id)==="Diagnostic"))}</Box></>}

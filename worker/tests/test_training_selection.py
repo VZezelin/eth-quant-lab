@@ -138,3 +138,37 @@ def test_training_preference_penalizes_idle_rules_without_changing_eligibility()
     assert by_family["rsi"] > by_family["ema"]
     assert not parents
     db.close()
+
+
+def test_regime_return_uses_only_previously_executable_moves():
+    from ethlab.research import REGIME_RETURN, causal, perturb
+    # The first 24-hour feature, eight-hour maturity and 120 full observations.
+    n = 270
+    i = np.arange(n)
+    x = pd.DataFrame(dict(t=i*HOUR, c=2000.+i, o=2000.*1.002**i, v=1000.))
+    spec = REGIME_RETURN
+    y = causal(x,spec)
+    assert np.flatnonzero(y)[0] == 24+8+119
+    assert y.iloc[:175].equals(causal(x.iloc[:175],spec))
+    assert not causal(x.assign(o=2000.),spec).any()
+    assert not causal(x.assign(o=2000.*1.0005**i),spec).any()
+    assert not causal(x.drop(143),spec).any()
+    assert not causal(x.assign(v=x.v.mask(i==149,0)),spec).any()
+    assert {perturb(spec, f, x).fast for f in (.85,1.,1.15)} == {5,6,7}
+
+
+def test_regime_return_matches_an_explicit_hourly_loop():
+    from ethlab.research import REGIME_RETURN, causal
+    rng = np.random.default_rng(20261228)
+    n = 500
+    price = 1000 * np.exp(np.cumsum(rng.normal(.0009,.01,n)))
+    volume = rng.uniform(100,500,n)
+    x = pd.DataFrame(dict(t=np.arange(n)*HOUR, c=price, o=np.roll(price,1), v=volume))
+    tags = {i: (price[i]>price[i-6],volume[i]>np.median(volume[i-24:i])) for i in range(24,n)}
+    expected = np.zeros(n)
+    for i in range(151,n):
+        moves = [x.o.iat[j+8]/x.o.iat[j+2]-1 for j in range(i-127,i-7) if tags[j]==tags[i]]
+        if len(moves)>=24 and np.mean(moves)>.005:
+            expected[i:i+6] = 1
+    assert 0 < expected.sum() < n-151
+    assert np.array_equal(causal(x,REGIME_RETURN),expected)

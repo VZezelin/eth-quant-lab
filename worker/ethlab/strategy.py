@@ -29,7 +29,7 @@ def turnover_event(x, family):
 
 COMBINATIONS=("trend_reclaim","volume_squeeze","failed_breakdown")
 SLOW_HOURS = {"swing_reclaim": 12, "swing_expansion": 24, "swing_accumulation": 48}
-FIXED_STUDIES = ("shock_follow", "absorption", "connors_pullback", "nr7_break",
+FIXED_STUDIES = ("regime_return", "shock_follow", "absorption", "connors_pullback", "nr7_break",
                  "moving_restart", "quiet_channel", "volume_acceptance", "flush_recovery") + tuple(flow.HORIZONS) + tuple(flow.SHORT_HORIZONS) + tuple(SLOW_HOURS) + TURNOVER_RULES
 FAMILIES=("ema","sma","rsi","macd","adx","atr","vwap","bollinger","stoch_rsi","donchian","fibonacci","momentum","grid","volume","imbalance","volatility","ml","dual_momentum")+COMBINATIONS
 FILTERS=("none","volume","trend","quiet","liquid")
@@ -185,12 +185,32 @@ def slow_event(x, s):
     return warmed & raw & (raw.shift().rolling(spacing).max() == 0)
 
 
+def regime_return(x, s):
+    """Estimate the delayed open-to-open move using only matured outcomes."""
+    volume = x.v.where(x.v.gt(0) & np.isfinite(x.v))
+    typical = volume.shift().rolling(24).median()
+    code = 2 * x.c.gt(x.c.shift(6)).astype(int) + volume.gt(typical).astype(int)
+    regime = code.where(typical.notna() & volume.notna() & x.c.shift(6).notna())
+    # At maturity i, the decision was made at i-h-2 and filled at i-h.
+    earlier = regime.shift(s.fast + 2)
+    realized = x.o.div(x.o.shift(s.fast)) - 1
+    ready = (earlier.notna() & np.isfinite(realized)).rolling(s.slow).sum().eq(s.slow)
+    trigger = pd.Series(False, index=x.index)
+    for value in range(4):
+        matched = realized.where(earlier.eq(value))
+        expected = matched.rolling(s.slow, min_periods=24).mean()
+        trigger |= ready & regime.eq(value) & expected.gt(s.level / 100)
+    return trigger.rolling(s.fast, min_periods=1).max()
+
+
 def targets(x,s):
     c=x.c
     f,n,k=s.fast,s.slow,s.level
     out=pd.Series(0.,index=x.index)
     if s.family in ("cash","hold"):
         return out+(s.family=="hold")
+    if s.family == "regime_return":
+        return regime_return(x, s)
     if s.family in TURNOVER_RULES:
         return turnover_event(x, s.family).rolling(f, min_periods=1).max()
     if s.family in SLOW_HOURS:

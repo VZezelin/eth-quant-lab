@@ -98,3 +98,22 @@ def test_monthly_replay_caps_exposure_delays_entries_and_rejects_risk(monkeypatc
     df.loc[29*HOUR, "l"] = 40
     rejected = replay(df, 24*HOUR, 40*HOUR)["long"]
     assert rejected["risk_breach"] and rejected["net"] is None
+
+
+def test_rollover_waits_out_rpc_and_does_not_relax_freshness():
+    import pytest
+    end = 125 * HOUR
+    safe = perpetual.safe_sample_time
+    assert safe(end-35000) == end-35000
+    for t in (end-20000, end-5600, end-100, end, end+8000):
+        assert safe(t) == end+15000
+    assert safe(end+15000) == end+15000
+    t = end+100
+    book = dict(symbol="ETHUSDT", t=t, sampled=t, markTime=t, bid=99, ask=100, bidQty=1,
+                askQty=1, mark=100, index=100,
+                bar=dict(t=end-HOUR, open=100, high=100, low=100, close=100, volume=10),
+                funding=[dict(t=120*HOUR, mark=100, rate=0.)])
+    perpetual.validate_sample(book, t, 12)
+    for field in ("t","markTime","sampled"):
+        with pytest.raises(perpetual.InvalidSample, match="Invalid closed futures bar"):
+            perpetual.validate_sample(dict(book, **{field: end-1}), t, 12)

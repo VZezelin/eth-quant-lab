@@ -46,3 +46,20 @@ test("a restricted endpoint stops the sample immediately", async () => {
   }), {status: 451});
   assert.equal(calls, 1);
 });
+
+test("a recent quote before the closed bar boundary cannot price the next hour", async () => {
+  const end = 123 * hour;
+  for (const field of [2, 3]) {
+    const rows = data();
+    rows[2].time = rows[3].time = end + 100;
+    rows[field].time = end - 1;
+    await assert.rejects(observePerpetual(async () => Response.json(rows.shift()),
+      () => end + 250), /Stale snapshot/);
+  }
+});
+
+test("reject internal gaps in the returned funding history", async () => {
+  const rows = data();
+  rows[1].unshift({...rows[1][0], fundingTime: 104 * hour});
+  await assert.rejects(collect(rows), /Funding gap/);
+});
